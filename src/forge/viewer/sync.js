@@ -60,8 +60,10 @@ async function signIn() {
  * Adds a "Sync" button to the diagram of a published page. It fetches the diagram as it is
  * now in Mermaid Chart, saves it into the page and shows it in place. It is not offered while
  * the page is being edited: Confluence's editor bridge can't update this macro there.
- * @param {{ container: HTMLElement, documentID: string, pageId: string, render: (svg: string) => void }} options
- *   `render` replaces the container's children with the new diagram.
+ * @param {{ container: HTMLElement, documentID: string, pageId: string, render: (svg: string, code: string) => void }} options
+ *   `render` replaces the container's children with the new diagram and its Mermaid source.
+ * @returns {{ place: () => void }} `place` puts the button back in the diagram's button row after
+ *   something else (a theme change) has rebuilt the row.
  */
 export function addSyncControl({ container, documentID, pageId, render }) {
     const button = document.createElement('button');
@@ -143,7 +145,7 @@ export function addSyncControl({ container, documentID, pageId, render }) {
             // The reply reached this frame, so it shows the result itself.
             takeRecentSync();
             if (result?.status === 'synced' && typeof result.svg === 'string') {
-                render(result.svg);
+                render(result.svg, result.code);
                 showNotice('updated');
             } else {
                 showNotice(result?.status ?? 'error');
@@ -171,4 +173,5 @@ export function addSyncControl({ container, documentID, pageId, render }) {
     if (takeRecentSync()) {
         showNotice('updated');
     }
+    return { place: placeButton };
 }

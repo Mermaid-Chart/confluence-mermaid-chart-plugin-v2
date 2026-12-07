@@ -6,7 +6,7 @@ Forge app for Confluence. It is the same Marketplace app as the old Connect app,
 
 | Part | Where it runs | What it does |
 |---|---|---|
-| Viewer (`src/forge/viewer`) | Forge Custom UI, hosted by Atlassian | Renders the saved diagram image from the macro config. Never calls our server. |
+| Viewer (`src/forge/viewer`) | Forge Custom UI, hosted by Atlassian | Renders the saved diagram image from the macro config. Share (copy link) is in the page view; Theme and Export (PNG/SVG) float over the diagram in the full-screen pop-up, and Theme (the same 12 themes as the VS Code extension) re-draws the diagram from `mcSourceCode` with `@mermaid-chart/mermaid` (loaded only when the pop-up opens). Export and Share call no server. A theme picked in full screen shows on that diagram on the page at once and, for people who can edit the page, is saved when the pop-up closes, in the page content property `mermaid-chart-diagram-themes` keyed by the macro's localId (also works in the page editor; no page version). Mermaid Chart stays the source of truth: each saved theme is tied to the diagram's `updatedAt`, so after a Sync or a save from the editor the page shows Mermaid Chart's own look again. |
 | Editor (`src/forge/editor`) | Forge Custom UI, hosted by Atlassian | Signs the user in to Mermaid Chart, then shows the Mermaid Chart editor in an iframe and saves the result into the macro config. |
 | Remote server (`api/index.js`) | Vercel, `https://confluence.mermaidchart.com` | Mermaid Chart sign-in, token storage, and `public/js/plugin.js`. |
 
@@ -40,7 +40,7 @@ Remote routes:
 
 | Change | Deploy |
 |---|---|
-| Viewer, editor, `manifest.yml` | `npm run build:forge`, then `forge deploy` |
+| Viewer, editor, `manifest.yml` | `npm run build:forge`, then `forge deploy`. The viewer's Share link is built from `MC_BASE_URL` **at build time** (default `https://test.mermaidchart.com`): build with it set for staging or production. |
 | Remote server (`api/`, `routes/`, `utils/`, `public/`) | Vercel |
 
 Do not deploy to staging or production until the app has been installed and checked on the Forge **development** environment.
