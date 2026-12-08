@@ -37,6 +37,10 @@ import { BACKGROUNDS } from './theme.js';
 const MIN_BOX_HEIGHT = 240;
 // The strip at the top that the fitted diagram leaves free for the bar (bar height + margins).
 const BAR_STRIP = 48;
+// The strip at the bottom left free for the Mermaid badge, so the fitted diagram never sits under it.
+const BADGE_STRIP = 36;
+// The Mermaid logo (public/mermaid-icon.svg), inline so the badge needs no request.
+const MERMAID_LOGO = '<svg width="16" height="16" viewBox="0 0 490.16 490.16" aria-hidden="true" focusable="false"><rect width="490.16" height="490.16" rx="84.61" fill="#ff3670"/><path fill="#fff" d="M407.48,111.18A165.2,165.2,0,0,0,245.08,220,165.2,165.2,0,0,0,82.68,111.18a165.5,165.5,0,0,0,72.06,143.64,88.81,88.81,0,0,1,38.53,73.45v50.86H296.9V328.27a88.8,88.8,0,0,1,38.52-73.45,165.41,165.41,0,0,0,72.06-143.64Z"/><path fill="#fff" d="M160.63,328.27a56.09,56.09,0,0,0-24.27-46.49,198.74,198.74,0,0,1-28.54-23.66A196.87,196.87,0,0,1,82.53,227V379.13h78.1Z"/><path fill="#fff" d="M329.53,328.27a56.09,56.09,0,0,1,24.27-46.49,198.74,198.74,0,0,0,28.54-23.66A196.87,196.87,0,0,0,407.63,227V379.13h-78.1Z"/></svg>';
 const HINT_MS = 1500;
 const UPDATED_REFRESH_MS = 60_000;
 
@@ -196,7 +200,12 @@ export function createInlineView({
         }, HINT_MS);
     };
 
-    box.append(viewport, bars, hint, statusEl);
+    // "Mermaid" with the logo at the bottom left. It sits on the box, not on the zoomed stage, so it
+    // keeps its place and size while the diagram zooms and pans, and lets drags and clicks through.
+    const badge = el('div', 'mc-badge');
+    badge.innerHTML = `${MERMAID_LOGO}<span>Mermaid</span>`;
+
+    box.append(viewport, bars, badge, hint, statusEl);
     container.replaceChildren(box);
 
     let zoom = null;
@@ -236,7 +245,7 @@ export function createInlineView({
             stage,
             diagram,
             readout,
-            insets: { top: BAR_STRIP, right: 0, bottom: 0, left: 0 },
+            insets: { top: BAR_STRIP, right: 0, bottom: BADGE_STRIP, left: 0 },
             keepOwnMaxWidth: true,
             maxFitWidth,
             onChange: ({ fitMode }) => box.classList.toggle('is-fitted', fitMode),

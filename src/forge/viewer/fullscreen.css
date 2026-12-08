@@ -295,6 +295,43 @@ html.mc-page-dark #caption {
 .mc-zoom-hint[hidden] {
     display: none;
 }
+/* "Mermaid" with the logo at the bottom left of every diagram (inlineView.js). It floats over the
+   box, outside the zoomed stage, so zoom and pan never move or scale it; clicks and drags go
+   through to the diagram. Same see-through look as the bars, dark on a dark diagram. */
+.mc-badge {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px 0 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #44546f;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+}
+.mc-badge svg {
+    flex: none;
+    border-radius: 3px;
+}
+.mc-badge span {
+    color: inherit;
+}
+.mc-box.is-dark .mc-badge {
+    background: rgba(29, 33, 37, 0.72);
+    color: #c7d1db;
+}
+
 /* Messages ("Link copied", Sync's status, theme and export problems), at the bottom of the box. */
 .mc-status {
     position: absolute;
