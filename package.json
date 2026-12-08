@@ -10,7 +10,7 @@
     "start": "node --env-file=.env scripts/server.js",
     "watch-server": "nodemon -e js scripts/server.js",
     "lint": "eslint routes utils api",
-    "test": "node --test \"utils/**/*.test.js\"",
+    "test": "node --test \"utils/**/*.test.js\" \"shared/**/*.test.js\"",
     "build": "rollup -c",
     "build:watch": "rollup -c -w",
     "build:forge": "rollup -c && forge lint"
@@ -18,6 +18,7 @@
   "dependencies": {
     "@forge/api": "^8.5.1",
     "@forge/bridge": "^7.2.1",
+    "@forge/confluence-bridge": "^4.0.0",
     "@forge/resolver": "^2.0.2",
     "@mermaid-chart/mermaid": "12.4.1-b.0",
     "@upstash/redis": "^1.28.4",

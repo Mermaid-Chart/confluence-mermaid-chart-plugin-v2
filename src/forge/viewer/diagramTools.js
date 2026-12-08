@@ -1,8 +1,9 @@
 /**
- * Export and Share buttons for a diagram, used by the page view and the full-screen pop-up.
- * Nothing here opens the editor, reloads the page or needs a Mermaid Chart sign-in, so it
- * works for readers who can only view the page.
+ * Export, Share, Theme and Edit buttons for a diagram, used by the page view and the full-screen
+ * pop-up. Edit opens the Mermaid editor inside Confluence; the rest needs no Mermaid Chart sign-in,
+ * so it works for readers who can only view the page.
  */
+import { THEMES } from '../../../shared/js/themes.js';
 import {
     buildSvgExport,
     downloadBlob,
@@ -23,21 +24,32 @@ export const TOOL_ICONS = {
     share: svg('<circle cx="12" cy="3.75" r="1.75"/><circle cx="4" cy="8" r="1.75"/><circle cx="12" cy="12.25" r="1.75"/><path d="M5.6 7.1l4.8-2.5M5.6 8.9l4.8 2.5"/>'),
     theme: svg('<path d="M8 1.75a6.25 6.25 0 1 0 0 12.5c.9 0 1.25-.6 1.25-1.2 0-.9-.75-1.1-.75-1.9 0-.7.55-1.2 1.3-1.2h1.4a2.8 2.8 0 0 0 2.8-2.8C14 4 11.4 1.75 8 1.75z"/><circle cx="4.9" cy="7.2" r=".6"/><circle cx="7" cy="4.7" r=".6"/><circle cx="10.2" cy="4.9" r=".6"/>'),
     check: svg('<path d="M3.25 8.5l3 3 6.5-7"/>'),
+    minus: svg('<path d="M3.5 8h9"/>'),
+    plus: svg('<path d="M8 3.5v9M3.5 8h9"/>'),
+    fit: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+    close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
+    expand: svg('<path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/>'),
+    edit: svg('<path d="M10.5 2.75l2.75 2.75L6 12.75 2.75 13.25l.5-3.25z"/><path d="M9 4.25l2.75 2.75"/>'),
 };
 
-/** Link to the diagram in Mermaid Chart. A person without an account is asked to sign in or sign up there. */
-export function diagramShareLink(documentID) {
+/**
+ * Link to the diagram in Mermaid Chart. A person without an account is asked to sign in or sign up there.
+ * /app/diagrams/<id> is the plugin-friendly link: it keeps working if the diagram moves to another
+ * project, and the web app sends it on to the editor for the diagram's latest version.
+ */
+function diagramLink(documentID, campaign) {
     if (!documentID || !MC_BASE_URL) {
         return '';
     }
     const query = new URLSearchParams({
         utm_source: 'mermaid_chart_confluence_plugin',
         utm_medium: 'confluence',
-        utm_campaign: 'share_diagram',
+        utm_campaign: campaign,
     });
-    // /app/diagrams/<id> is the plugin-friendly link: it keeps working if the diagram moves to another project.
     return `${MC_BASE_URL}/app/diagrams/${encodeURIComponent(documentID)}?${query}`;
 }
+
+export const diagramShareLink = (documentID) => diagramLink(documentID, 'share_diagram');
 
 async function copyText(text) {
     try {
@@ -115,6 +127,78 @@ export function createShareControl({ documentID, className, withLabel = false, t
         toast.show(copied ? 'Link copied' : "Couldn't copy the link", { error: !copied });
     });
     return button;
+}
+
+/**
+ * "Edit": opens the diagram in the Mermaid editor inside Confluence (never the web app in a tab).
+ * @param {{
+ *   className: string, toast: { show: Function }, text?: string,
+ *   openEditor: () => Promise<boolean>, failure?: string,
+ * }} options
+ *   `openEditor` opens it (main.js picks how) and resolves false when it couldn't; `failure` is then
+ *   shown. `text`: a visible label (the page view's "Edit"); icon only without it.
+ * @returns {HTMLButtonElement}
+ */
+export function createEditControl({ className, toast, text = '', openEditor, failure = "Couldn't open the Mermaid editor" }) {
+    const button = toolButton({ icon: text ? '' : TOOL_ICONS.edit, label: 'Edit diagram', text, className });
+    button.setAttribute('aria-label', 'Edit diagram');
+    button.title = 'Edit this diagram in the Mermaid editor';
+    let busy = false;
+    button.addEventListener('click', async () => {
+        if (busy) {
+            return;
+        }
+        busy = true;
+        try {
+            if (!(await openEditor())) {
+                toast.show(failure, { error: true, ms: 6000 });
+            }
+        } catch (error) {
+            console.warn({ err: error?.message }, 'Opening the Mermaid editor failed');
+            toast.show(failure, { error: true, ms: 6000 });
+        } finally {
+            busy = false;
+        }
+    });
+    return button;
+}
+
+/**
+ * "Theme" button with the list of Mermaid themes (the same list as the VS Code extension).
+ * @param {boolean} enabled false when the diagram has no Mermaid source to redraw
+ * @param {(themeId: string) => void} onSelect
+ * @param {{ className?: string, onIntent?: () => void }} [options] `onIntent` runs the first time the
+ *   pointer or focus reaches the button, before any pick (to start loading the theme renderer).
+ */
+export function createThemeControl(enabled, onSelect, { className = 'mc-fs-btn', onIntent } = {}) {
+    const menu = createMenuButton({
+        className,
+        icon: TOOL_ICONS.theme,
+        text: 'Theme',
+        title: enabled ? 'Theme' : 'Themes are not available for this diagram.',
+        iconOnly: true,
+        menuLabel: 'Theme',
+        itemRole: 'menuitemradio',
+        entries: THEMES.map(({ id, label }) => ({ value: id, text: label })),
+        onSelect,
+    });
+    menu.trigger.disabled = !enabled;
+    if (enabled && onIntent) {
+        const once = () => {
+            menu.trigger.removeEventListener('pointerenter', once);
+            menu.trigger.removeEventListener('focus', once);
+            onIntent();
+        };
+        menu.trigger.addEventListener('pointerenter', once);
+        menu.trigger.addEventListener('focus', once);
+    }
+    /** Ticks the theme in use; '' ticks none. */
+    const setValue = (value) => {
+        for (const item of menu.items) {
+            item.setAttribute('aria-checked', String(item.dataset.value === value));
+        }
+    };
+    return { wrap: menu.wrap, trigger: menu.trigger, setValue };
 }
 
 /**
@@ -230,11 +314,12 @@ async function exportDiagram(source, format) {
 }
 
 /**
- * "Export" button with a PNG / SVG menu, for the full-screen view.
- * @param {{ getSource: () => ExportSource | null, className: string, toast: { show: Function } }} options
+ * "Export" button with a PNG / SVG menu (the full-screen view; "Download" on the page).
+ * @param {{ getSource: () => ExportSource | null, className: string, toast: { show: Function }, text?: string, iconOnly?: boolean }} options
+ *   `text`: the button's name ("Export" by default), drawn next to the icon unless `iconOnly`.
  * @returns {HTMLElement}
  */
-export function createExportControl({ getSource, className, toast }) {
+export function createExportControl({ getSource, className, toast, text = '', iconOnly = !text }) {
     let busy = false;
     async function run(format) {
         if (busy) {
@@ -267,9 +352,9 @@ export function createExportControl({ getSource, className, toast }) {
     const menu = createMenuButton({
         className,
         icon: TOOL_ICONS.download,
-        text: 'Export',
-        title: 'Export',
-        iconOnly: true,
+        text: text || 'Export',
+        title: 'Download as PNG or SVG',
+        iconOnly,
         menuLabel: 'Export format',
         entries: [
             { value: 'png', text: 'PNG' },

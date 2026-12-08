@@ -1,6 +1,6 @@
 /**
- * Writes a synced diagram into Mermaid Chart macro ADF. Used by the backend for the
- * published page.
+ * Writes a diagram into Mermaid Chart macro ADF: Sync into the published page (backend), and
+ * "Edit" in the page editor into the macro's own node (viewer, through updateMacro).
  */
 
 const extensionTypes = new Set(['extension', 'bodiedExtension', 'inlineExtension']);
@@ -53,4 +53,25 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
 
   visit(adf);
   return { matched, changed };
+}
+
+/**
+ * The macro's ADF node (from getMacroContent) with `config` as its whole config, as the macro
+ * editor's view.submit would save it. Forge keeps it in `guestParams`; a macro saved by the old
+ * Connect app also has `macroParams` ({ value } objects), which get the same values.
+ * @returns {object} a new node; the one passed in is not changed
+ */
+export function withMacroConfig(node, config) {
+  if (!node || !extensionTypes.has(node.type)) {
+    throw new Error('Not a macro node');
+  }
+  const parameters = node.attrs?.parameters ?? {};
+  const next = { ...parameters, guestParams: { ...config } };
+  if (parameters.macroParams && typeof parameters.macroParams === 'object') {
+    next.macroParams = { ...parameters.macroParams };
+    for (const [key, value] of Object.entries(config)) {
+      next.macroParams[key] = { value };
+    }
+  }
+  return { ...node, attrs: { ...node.attrs, parameters: next } };
 }

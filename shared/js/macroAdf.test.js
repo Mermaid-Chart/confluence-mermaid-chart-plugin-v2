@@ -1,0 +1,49 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { withMacroConfig } from './macroAdf.js';
+
+const config = {
+  documentID: 'doc-1',
+  diagramCode: 'PHN2Zz4=',
+  mcSourceCode: 'flowchart LR\n A-->B',
+  caption: 'New',
+  size: 'Large',
+  updatedAt: '1796728457177',
+};
+
+test('a Forge macro gets the new config in guestParams, the rest of the node kept', () => {
+  const node = {
+    type: 'extension',
+    attrs: {
+      extensionKey: 'app/env/static/mermaid',
+      localId: 'abc',
+      parameters: {
+        localId: 'abc',
+        extensionTitle: 'Mermaid Chart',
+        guestParams: { documentID: 'doc-1', diagramCode: 'old', caption: 'Old', __bodyContent: 'legacy' },
+      },
+    },
+  };
+  const next = withMacroConfig(node, config);
+  assert.deepEqual(next.attrs.parameters.guestParams, config);
+  assert.equal(next.attrs.parameters.extensionTitle, 'Mermaid Chart');
+  assert.equal(next.attrs.localId, 'abc');
+  // The node read from Confluence is left as it was.
+  assert.equal(node.attrs.parameters.guestParams.diagramCode, 'old');
+});
+
+test('a macro saved by the old Connect app gets guestParams and its macroParams updated', () => {
+  const node = {
+    type: 'extension',
+    attrs: { parameters: { macroParams: { documentID: { value: 'doc-1' }, diagramCode: { value: 'old' } } } },
+  };
+  const next = withMacroConfig(node, config);
+  assert.deepEqual(next.attrs.parameters.guestParams, config);
+  assert.deepEqual(next.attrs.parameters.macroParams.diagramCode, { value: 'PHN2Zz4=' });
+  assert.deepEqual(next.attrs.parameters.macroParams.caption, { value: 'New' });
+});
+
+test('anything that is not a macro node is refused', () => {
+  assert.throws(() => withMacroConfig(null, config));
+  assert.throws(() => withMacroConfig({ type: 'paragraph' }, config));
+});

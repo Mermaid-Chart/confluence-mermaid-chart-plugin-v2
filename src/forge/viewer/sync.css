@@ -1,67 +1,11 @@
-/* "Sync" button, in the row above the diagram (fullscreen.css .mc-actions). */
-#content #image .mc-sync {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.92);
-    color: var(--text-color);
-    box-shadow: 0 1px 2px rgba(9, 30, 66, 0.15);
-    opacity: 0.8;
-    cursor: pointer;
-    line-height: 0;
-}
-#content #image:hover .mc-sync,
-#content #image .mc-sync:focus-visible {
-    opacity: 1;
-}
-#content #image .mc-sync:hover {
-    background: #f1f2f4;
-}
-#content #image .mc-sync:focus-visible {
-    outline: 2px solid #388bff;
-    outline-offset: 1px;
-}
-#content #image .mc-sync:disabled {
+/* "Sync" button, in the bar over the diagram (inlineView.js; the button look is .mc-bar-btn in
+   fullscreen.css). Its message goes in the box's status area, with the other messages. */
+.mc-bar .mc-sync:disabled {
     cursor: progress;
-}
-#content #image .mc-sync.is-syncing svg {
-    animation: mc-sync-spin 0.9s linear infinite;
-}
-/* "Sync" label under the button on hover and keyboard focus. */
-#content #image .mc-sync::after {
-    content: attr(data-tooltip);
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 2px 6px;
-    border-radius: 3px;
-    background: #172b4d;
-    color: #fff;
-    font-size: 12px;
-    line-height: 1.4;
-    white-space: nowrap;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 120ms ease;
-}
-#content #image .mc-sync:hover::after,
-#content #image .mc-sync:focus-visible::after {
     opacity: 1;
 }
-/* sync.js hides the label once the button is clicked, until the pointer leaves it. */
-#content #image .mc-sync.mc-tooltip-off::after {
-    opacity: 0;
-}
-/* general.css colours every element; let the icon stroke follow the button colour. */
-.mc-sync * {
-    color: inherit;
+.mc-bar .mc-sync.is-syncing svg {
+    animation: mc-sync-spin 0.9s linear infinite;
 }
 @keyframes mc-sync-spin {
     to {
@@ -69,26 +13,18 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    #content #image .mc-sync.is-syncing svg {
+    .mc-bar .mc-sync.is-syncing svg {
         animation: none;
     }
 }
-/* In the button row above the diagram, filling the space left of the buttons. */
-.mc-sync-notice {
-    flex: 1;
-    align-self: center;
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.4;
+/* Every status other than progress and success is an error. Two classes: fullscreen.css (loaded
+   later) styles .mc-status-msg. */
+.mc-status-msg.mc-sync-notice {
     color: #ae2e24;
-    text-align: right;
 }
-/* Progress and success ("Syncing…", "Diagram updated.", "already up to date") are information, not errors. */
-.mc-sync-notice.is-info {
+/* Progress and success ("Syncing…", "Diagram updated.", "already up to date") are information. */
+.mc-status-msg.mc-sync-notice.is-info {
     color: var(--text-color);
-    /* Short, so one line: on a narrow diagram the row overflows to the left, beside the diagram. */
-    flex: none;
-    white-space: nowrap;
 }
 .mc-sync-signin {
     margin-left: 4px;

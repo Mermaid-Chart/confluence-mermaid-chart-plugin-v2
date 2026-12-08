@@ -1,21 +1,26 @@
 import { events, view, Modal } from '@forge/bridge';
+import { getMacroContent, updateMacro } from '@forge/confluence-bridge';
 import { IMAGE_SIZES } from '../../../shared/js/constatnts.js';
 import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
 import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
-import { createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
+import { createDiagramElement, createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
 import { isKnownTheme } from '../../../shared/js/themes.js';
-import { createShareControl, createToast } from './diagramTools.js';
+import { EDIT_FROM_PAGE_MODE, editorModalConfig } from '../../../shared/js/editorModal.js';
+import { withMacroConfig } from '../../../shared/js/macroAdf.js';
 import { FULLSCREEN_MODE, THEME_PICKED_EVENT, renderFullscreen } from './fullscreen.js';
+import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
 import { diagramVersion, loadPageTheme, propertiesPath, savePageTheme } from './pageThemes.js';
-import { isDarkTheme, renderThemed } from './theme.js';
+import { isDarkTheme, preloadTheming, renderThemed, sourceTitle } from './theme.js';
 import '../../../shared/css/general.css';
 import './viewer.css';
 import './fullscreen.css';
 
 installSvgSanitizer(DOMPurify);
 
-const EXPAND_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>';
+// A theme picked on the page is saved once the reader has stopped picking for this long: one save
+// for a run of picks, not one per click.
+const THEME_SAVE_DELAY_MS = 1500;
 
 function resolveSizeWidth(size) {
     const key = size && IMAGE_SIZES[size] ? size : 'Medium';
@@ -23,24 +28,56 @@ function resolveSizeWidth(size) {
 }
 
 /**
- * Opens this same viewer resource in a pop-up modal (no extra manifest resource).
- * 'xlarge' is Forge's largest dialog size (968px x 90vh) that still shows as a pop-up over the page.
- * The rendered payload, the Mermaid source (for the theme switch) and the theme the page shows
- * travel in the modal context; if the bridge rejects that, retry without them and the modal falls
- * back to reading the macro config. `origin` (this macro's localId) comes back with each theme the
- * reader picks, so only this diagram follows it.
+ * What this frame shows and what it has been told about the page.
+ * `config` is the diagram as Mermaid Chart drew it (the web app's version, the source of truth);
+ * a theme only ever changes how it is shown, never what is kept in `config`.
  */
-function createFullscreenOpener({ payload, caption, source, pageTheme, origin, onClose }) {
+const page = {
+    config: {},
+    isEditing: false,
+    pageId: '',
+    // This macro on the page (Forge context localId): themes are picked, shown and saved per macro.
+    localId: '',
+    // Content properties of the page the macro is on (pageThemes.js), '' when it is not on a page.
+    propertiesPath: '',
+    // False for an anonymous reader: no Confluence account, so nothing can be saved for them.
+    signedIn: false,
+    // Sync is offered (signed in, on a published page, diagram from Mermaid Chart).
+    canSync: false,
+    // Theme saved for this diagram, '' when the page shows Mermaid Chart's own look.
+    savedTheme: '',
+    // The latest theme the reader picked (on the page or in full screen) that is not saved yet.
+    pickedTheme: '',
+    // What is on screen: its payload and theme go to the full-screen pop-up as they are.
+    shown: { payload: '', themeId: '' },
+    view: null,
+    toast: null,
+    // Sync for this diagram (sync.js), null when it isn't offered.
+    sync: null,
+    saveTimer: 0,
+};
+let themeRequest = 0;
+
+/**
+ * Opens this same viewer resource in a pop-up modal (no extra manifest resource), showing the
+ * diagram as it is on the page right now. 'xlarge' is Forge's largest dialog size (968px x 90vh)
+ * that still shows as a pop-up over the page. The rendered payload, the Mermaid source (for the
+ * theme switch) and the theme the page shows travel in the modal context; if the bridge rejects
+ * that, retry without them and the modal falls back to reading the macro config. `origin` (this
+ * macro's localId) comes back with each theme the reader picks, so only this diagram follows it.
+ */
+function createFullscreenOpener() {
     let opening = false;
-    const open = (full) => new Modal({
-        size: 'xlarge',
-        closeOnEscape: true,
-        closeOnOverlayClick: true,
-        onClose,
-        context: full
-            ? { mode: FULLSCREEN_MODE, diagram: payload, caption, source, pageTheme, origin }
-            : { mode: FULLSCREEN_MODE, caption, pageTheme, origin },
-    }).open();
+    const open = (full) => {
+        const common = { mode: FULLSCREEN_MODE, caption: page.config.caption, pageTheme: page.shown.themeId, origin: page.localId };
+        return new Modal({
+            size: 'xlarge',
+            closeOnEscape: true,
+            closeOnOverlayClick: true,
+            onClose: onFullscreenClosed,
+            context: full ? { ...common, diagram: page.shown.payload, source: page.config.mcSourceCode } : common,
+        }).open();
+    };
 
     return async () => {
         if (opening) {
@@ -62,131 +99,136 @@ function createFullscreenOpener({ payload, caption, source, pageTheme, origin, o
     };
 }
 
-function addFullscreenControl(actions, diagramElement, openFullscreen, isEditing) {
-    const tooltip = 'Open diagram to zoom and pan';
-    // In the editor a click on the diagram must keep selecting the macro, so there
-    // only the expand button opens the pop-up. On the published page both do.
-    if (!isEditing) {
-        diagramElement.classList.add('mc-clickable');
-        diagramElement.title = tooltip;
-        diagramElement.addEventListener('click', (event) => {
-            // Links inside the diagram (Mermaid `click` directives) keep working.
-            if (event.target.closest?.('a')) {
+/**
+ * "Edit": the Mermaid editor inside Confluence (the macro's editor resource in a full-screen modal),
+ * never the web app in a tab. Confluence has no supported way for an app to open the macro's own
+ * config dialog, so this modal stands in for it. When the diagram is saved there:
+ * - page editor: the new config is written into this macro in the draft (saveToDraft);
+ * - published page: Sync saves the diagram from Mermaid Chart into the page and shows it.
+ * @returns {Promise<boolean>}
+ */
+async function openEditor() {
+    await new Modal({
+        resource: 'editor',
+        size: 'fullscreen',
+        // Escape is for the editor (closing its menus), not for leaving it.
+        closeOnEscape: false,
+        closeOnOverlayClick: false,
+        context: { mode: EDIT_FROM_PAGE_MODE, config: editorModalConfig(page.config) },
+        onClose: (payload) => {
+            if (!payload?.saved) {
                 return;
             }
-            openFullscreen();
-        });
-    }
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'mc-expand';
-    button.title = tooltip;
-    button.setAttribute('aria-label', 'Open diagram in a pop-up to zoom and pan');
-    button.innerHTML = EXPAND_ICON;
-    button.addEventListener('click', openFullscreen);
-    actions.appendChild(button);
+            if (page.isEditing) {
+                saveToDraft(payload.config);
+            } else {
+                page.sync?.();
+            }
+        },
+    }).open();
+    return true;
 }
 
 /**
- * What this frame shows and what it has been told about the page.
- * `config` is the diagram as Mermaid Chart drew it (the web app's version, the source of truth);
- * a theme only ever changes how it is shown, never what is kept in `config`.
+ * Writes the config the editor saved into this macro in the page being edited, as Confluence's
+ * macro editor would (getMacroContent / updateMacro work only in edit mode), then shows it.
  */
-const page = {
-    config: {},
-    isEditing: false,
-    pageId: '',
-    // This macro on the page (Forge context localId): themes are picked, shown and saved per macro.
-    localId: '',
-    // Content properties of the page the macro is on (pageThemes.js), '' when it is not on a page.
-    propertiesPath: '',
-    // False for an anonymous reader: no Confluence account, so nothing can be saved for them.
-    signedIn: false,
-    // Theme saved for this diagram, '' when the page shows Mermaid Chart's own look.
-    savedTheme: '',
-    // The latest theme picked in full screen since the pop-up opened.
-    pickedTheme: '',
-    toast: null,
-    sync: null,
-};
-let themeRequest = 0;
-
-function renderMacro(config, isEditing, themeId = '') {
-    const imageContainer = document.getElementById('image');
-    if (config.caption) {
-        document.getElementById('caption').innerText = config.caption;
-    }
-    imageContainer.style.width = `${resolveSizeWidth(config.size)}px`;
-    const diagram = createDiagramFromConfig(config);
-    if (!diagram) {
+async function saveToDraft(config) {
+    try {
+        if (!config?.diagramCode) {
+            throw new Error('The editor sent no diagram');
+        }
+        const { data } = await getMacroContent();
+        const node = withMacroConfig(JSON.parse(data), config);
+        if (!(await updateMacro({ data: JSON.stringify(node) }))) {
+            throw new Error('Confluence did not update the macro');
+        }
+    } catch (error) {
+        console.error({ err: error?.message }, 'Saving the edited diagram into the page failed');
+        page.toast?.show("Couldn't save the diagram into this page. Please try again.", { error: true, ms: 6000 });
         return;
     }
-    // The buttons sit in a row above the diagram, so they never cover it.
-    const actions = document.createElement('div');
-    actions.className = 'mc-actions';
-    imageContainer.replaceChildren(actions, diagram.element);
-    addShareControl(actions, config);
-    addFullscreenControl(
-        actions,
-        diagram.element,
-        createFullscreenOpener({
-            payload: diagram.payload,
-            caption: config.caption,
-            source: config.mcSourceCode,
-            pageTheme: themeId,
-            origin: page.localId,
-            onClose: onFullscreenClosed,
-        }),
-        isEditing,
-    );
+    showSavedConfig(config);
+    page.toast?.show('Diagram updated');
 }
 
-/**
- * "Share" in the row above the diagram: copies the Mermaid Chart link. Export and Theme are in the
- * full-screen view. Works for readers who can only view the page. The row also holds the short
- * message about saving a theme (page.toast).
- */
-function addShareControl(actions, config) {
-    const toastEl = document.createElement('p');
-    toastEl.className = 'mc-tool-toast';
-    page.toast = createToast(toastEl);
-    actions.appendChild(toastEl);
-    const shareButton = createShareControl({
-        documentID: config.documentID,
-        className: 'mc-tool',
-        // Icon only, like the expand button next to it; "Share" stays as its accessible name.
-        withLabel: false,
-        toast: page.toast,
-    });
-    if (shareButton) {
-        actions.appendChild(shareButton);
+const hasSource = () => typeof page.config.mcSourceCode === 'string' && page.config.mcSourceCode.trim() !== '';
+
+/** Builds the diagram's box, bars and messages once; returns false when there is no diagram to show. */
+function mountPage() {
+    const imageContainer = document.getElementById('image');
+    if (page.config.caption) {
+        document.getElementById('caption').innerText = page.config.caption;
     }
+    const diagram = createDiagramFromConfig(page.config);
+    if (!diagram) {
+        return false;
+    }
+    page.view = createInlineView({
+        container: imageContainer,
+        // The box spans the macro; the size setting (e.g. Medium = 400px) only caps how wide the
+        // diagram is drawn when fitted, as the page has always shown it.
+        maxFitWidth: resolveSizeWidth(page.config.size),
+        // In the editor a click on the diagram doesn't open full screen (zoom and pan still work there).
+        clickOpensFullscreen: !page.isEditing,
+        documentID: page.config.documentID,
+        // "Edit" beside Share: in the page editor, and on the published page for people who can
+        // save the diagram into it (the same people as Sync). Anonymous readers get no Edit.
+        openEditor: page.isEditing || page.canSync ? openEditor : undefined,
+        canTheme: hasSource(),
+        openFullscreen: createFullscreenOpener(),
+        onPickTheme: pickThemeOnPage,
+        // The first theme pick should not wait for the ~3 MB theme renderer: load it on the way there.
+        onThemeIntent: () => {
+            if (hasSource()) {
+                preloadTheming(page.config.mcSourceCode);
+            }
+        },
+        exportNames: () => [page.config.caption, sourceTitle(page.config.mcSourceCode)],
+    });
+    page.toast = page.view.toast;
+    page.view.setUpdatedAt(page.config.updatedAt);
+    showDiagram(diagram, '');
+    return true;
+}
+
+/** Puts a rendering on screen (zoom is kept) and remembers it for the full-screen pop-up. */
+function showDiagram(diagram, themeId) {
+    page.shown = { payload: diagram.payload, themeId };
+    page.view.show(diagram, { dark: isDarkTheme(themeId) });
+    page.view.setTheme(themeId);
 }
 
 /** Shows the diagram as Mermaid Chart drew it, with the source it was drawn from (after a Sync). */
-function showWebAppDiagram(svg, code) {
-    page.config = { ...page.config, diagramCode: svg, mcSourceCode: code ?? page.config.mcSourceCode };
+function showWebAppDiagram(svg, code, updatedAt) {
+    showSavedConfig({
+        diagramCode: svg,
+        mcSourceCode: code ?? page.config.mcSourceCode,
+        updatedAt: updatedAt ?? page.config.updatedAt,
+    });
+}
+
+/**
+ * Shows a newly saved diagram (Sync, or Edit in the page editor) in Mermaid Chart's own look: a
+ * saved theme belongs to the previous version.
+ */
+function showSavedConfig(changes) {
+    page.config = { ...page.config, ...changes };
+    clearTimeout(page.saveTimer);
     page.savedTheme = '';
     page.pickedTheme = '';
     themeCache.write('');
+    page.view.setUpdatedAt(page.config.updatedAt);
     showWebAppLook();
 }
 
 /** The diagram as saved (Mermaid Chart's own look), without any theme. */
 function showWebAppLook() {
     themeRequest += 1;
-    setDarkFrame(false);
-    renderMacro(page.config, page.isEditing);
-    page.sync?.place();
-}
-
-/**
- * A dark theme gets a dark macro: the whole frame, not only the diagram's box, which is usually
- * narrower than the macro (Mermaid caps the SVG at its natural width).
- */
-function setDarkFrame(dark) {
-    document.documentElement.classList.toggle('mc-page-dark', dark);
+    const diagram = createDiagramFromConfig(page.config);
+    if (diagram) {
+        showDiagram(diagram, '');
+    }
 }
 
 /**
@@ -194,28 +236,48 @@ function setDarkFrame(dark) {
  * `page.config` keeps the web app's version, and if drawing fails the page stays as it was.
  * @param {{ hideWhileLoading?: boolean }} [options] hide the diagram until the new theme is ready,
  *   so a page that opens with a saved theme does not flash Mermaid Chart's look first
+ * @returns {Promise<'shown' | 'superseded' | 'failed'>} 'superseded': a later request won
  */
 async function showPageTheme(themeId, { hideWhileLoading = false } = {}) {
-    const source = page.config.mcSourceCode;
-    if (!isKnownTheme(themeId) || typeof source !== 'string' || !source.trim()) {
-        return;
+    if (!isKnownTheme(themeId) || !hasSource()) {
+        return 'failed';
     }
     const request = (themeRequest += 1);
     const imageContainer = document.getElementById('image');
     imageContainer.classList.toggle('is-theming-page', hideWhileLoading);
     try {
-        const svg = await renderThemed(source, themeId);
-        if (request === themeRequest) {
-            setDarkFrame(isDarkTheme(themeId));
-            renderMacro({ ...page.config, diagramCode: svg }, page.isEditing, themeId);
-            page.sync?.place();
+        const svg = await renderThemed(page.config.mcSourceCode, themeId);
+        if (request !== themeRequest) {
+            return 'superseded';
         }
+        const themed = createDiagramElement(svg);
+        if (!themed) {
+            throw new Error('The themed diagram could not be mounted.');
+        }
+        showDiagram({ ...themed, payload: svg }, themeId);
+        return 'shown';
     } catch (error) {
         console.error({ err: error.message, theme: themeId }, 'Showing the theme on the page failed');
+        return request === themeRequest ? 'failed' : 'superseded';
     } finally {
         if (request === themeRequest) {
             imageContainer.classList.remove('is-theming-page');
         }
+    }
+}
+
+/** A theme picked in the Theme menu on the page: show it, and save it once the reader settles. */
+async function pickThemeOnPage(themeId) {
+    page.pickedTheme = themeId;
+    const outcome = await showPageTheme(themeId);
+    if (outcome === 'failed') {
+        page.view.setTheme(page.shown.themeId);
+        page.toast?.show("Couldn't apply that theme to this diagram", { error: true });
+        return;
+    }
+    if (outcome === 'shown') {
+        clearTimeout(page.saveTimer);
+        page.saveTimer = setTimeout(keepPickedTheme, THEME_SAVE_DELAY_MS);
     }
 }
 
@@ -226,8 +288,8 @@ const THEME_SAVE_MESSAGES = {
 };
 
 /**
- * Saves the theme picked in full screen for this diagram (people who can edit the page), so it is
- * still there after a reload, until the next Sync or save from the editor.
+ * Saves the picked theme for this diagram (people who can edit the page), so it is still there
+ * after a reload, until the next Sync or save from the editor.
  */
 async function saveThemeToPage(themeId) {
     let outcome;
@@ -251,10 +313,12 @@ async function saveThemeToPage(themeId) {
 }
 
 /**
- * The full-screen pop-up has closed: keep the last theme the reader picked in it. One save per
- * visit, not one per click. Works on the published page and in the page editor.
+ * Keeps the last theme the reader picked: after a pause on the page, or when the full-screen pop-up
+ * closes. Works on the published page and in the page editor.
  */
-function onFullscreenClosed() {
+function keepPickedTheme() {
+    clearTimeout(page.saveTimer);
+    page.saveTimer = 0;
     const themeId = page.pickedTheme;
     page.pickedTheme = '';
     if (!themeId || themeId === page.savedTheme || !page.propertiesPath || !page.localId) {
@@ -266,6 +330,8 @@ function onFullscreenClosed() {
         page.toast?.show(THEME_SAVE_MESSAGES['no-access'], { error: true });
     }
 }
+
+const onFullscreenClosed = keepPickedTheme;
 
 /** Last theme seen for this diagram, so a reload can hide the diagram until that theme is drawn. */
 const themeCache = {
@@ -296,7 +362,7 @@ const themeCache = {
  * visit had a theme, it stays hidden until the theme is drawn, so Mermaid Chart's look doesn't flash.
  */
 async function restoreSavedTheme() {
-    if (!page.localId || !page.config.mcSourceCode) {
+    if (!page.localId || !hasSource()) {
         return;
     }
     const cached = themeCache.read();
@@ -315,7 +381,7 @@ async function restoreSavedTheme() {
         console.warn({ err: error.message }, 'Reading the saved diagram theme failed');
         return;
     }
-    // A theme picked in full screen meanwhile wins.
+    // A theme picked meanwhile wins.
     if (page.pickedTheme) {
         return;
     }
@@ -339,26 +405,36 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
     page.propertiesPath = propertiesPath(extension.content);
     // Sync updates the published page, so it is not offered while the page is being edited.
     page.pageId = extension.content?.type === 'page' ? String(extension.content.id) : '';
-    renderMacro(page.config, page.isEditing);
-    restoreSavedTheme();
-    // Each theme the reader picks in this diagram's full-screen pop-up shows on the page straight
-    // away. Every Mermaid macro on the page hears the event: only the one that opened the pop-up acts.
-    events
-        .on(THEME_PICKED_EVENT, (message) => {
-            const themeId = message?.themeId;
-            if (page.localId && message?.origin === page.localId && isKnownTheme(themeId)) {
-                page.pickedTheme = themeId;
-                showPageTheme(themeId);
+    page.canSync = Boolean(accountId && page.config.documentID && !page.isEditing && page.pageId);
+    if (mountPage()) {
+        restoreSavedTheme();
+        // Each theme the reader picks in this diagram's full-screen pop-up shows on the page straight
+        // away. Every Mermaid macro on the page hears the event: only the one that opened the pop-up acts.
+        events
+            .on(THEME_PICKED_EVENT, (message) => {
+                const themeId = message?.themeId;
+                if (page.localId && message?.origin === page.localId && isKnownTheme(themeId)) {
+                    clearTimeout(page.saveTimer);
+                    page.pickedTheme = themeId;
+                    showPageTheme(themeId);
+                }
+            })
+            .catch((error) => console.warn({ err: error?.message }, 'Could not listen for theme changes'));
+        // A theme picked just before the reader leaves is still saved.
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden' && page.saveTimer) {
+                keepPickedTheme();
             }
-        })
-        .catch((error) => console.warn({ err: error?.message }, 'Could not listen for theme changes'));
-    if (accountId && page.config.documentID && !page.isEditing && page.pageId) {
-        page.sync = addSyncControl({
-            container: document.getElementById('image'),
-            documentID: page.config.documentID,
-            pageId: page.pageId,
-            // The web app is the source of truth: Sync brings its diagram back, without any saved theme.
-            render: showWebAppDiagram,
         });
+        if (page.canSync) {
+            page.sync = addSyncControl({
+                slot: page.view.slots.sync,
+                status: page.view.slots.status,
+                documentID: page.config.documentID,
+                pageId: page.pageId,
+                // The web app is the source of truth: Sync brings its diagram back, without any saved theme.
+                render: showWebAppDiagram,
+            }).sync;
+        }
     }
 }

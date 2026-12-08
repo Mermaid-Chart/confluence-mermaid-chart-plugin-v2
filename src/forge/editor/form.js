@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import htm from 'htm';
 import { view } from '@forge/bridge';
 import { Diagram } from './diagram.js';
+import { EDIT_FROM_PAGE_MODE } from '../../../shared/js/editorModal.js';
 import {
   compressForConfluence,
   calculateDataSize,
@@ -42,6 +43,8 @@ export function Form({ mcAccessToken, onLogout }) {
   const [isSaving, setIsSaving] = useState(false);
   const saveInFlightRef = useRef(false);
   const iframeRef = useRef();
+  // Opened by "Edit" on a published page (a Forge modal), not by Confluence's macro editor.
+  const fromPageRef = useRef(false);
 
   const buildUrl = (pathname) => {
     return `${window.MC_BASE_URL}/oauth/frame/?token=${mcAccessToken}&redirect=${pathname}`;
@@ -116,7 +119,12 @@ export function Form({ mcAccessToken, onLogout }) {
         throw new Error('Missing diagram image — cannot save empty preview to Confluence.');
       }
 
-      await view.submit({ config: macroParams });
+      if (fromPageRef.current) {
+        // Opened by "Edit" on the page: the page saves it (into the draft, or Sync on a published page).
+        await view.close({ saved: true, config: macroParams });
+      } else {
+        await view.submit({ config: macroParams });
+      }
     } catch (error) {
       console.error({ err: error.message }, 'Save failed');
 
@@ -143,7 +151,9 @@ export function Form({ mcAccessToken, onLogout }) {
   useEffect(() => {
     (async () => {
       const context = await view.getContext();
-      const config = context?.extension?.config || {};
+      const modal = context?.extension?.modal;
+      fromPageRef.current = modal?.mode === EDIT_FROM_PAGE_MODE;
+      const config = (fromPageRef.current ? modal.config : context?.extension?.config) || {};
       const {
         __bodyContent,
         ...params
@@ -191,6 +201,14 @@ export function Form({ mcAccessToken, onLogout }) {
         messageType === 'mermaid-chart-confluence-back' &&
         e.data.action === 'navigateBack'
       ) {
+        setIframeURL('');
+        view.close();
+        return;
+      }
+
+      // Opened by "Edit" on the page: Cancel closes, as there is no other diagram to pick here
+      // (the page can only update the diagram it shows). Save goes through saveDiagram below.
+      if (fromPageRef.current && action === 'cancel') {
         setIframeURL('');
         view.close();
         return;
