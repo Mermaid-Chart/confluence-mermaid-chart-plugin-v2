@@ -2,6 +2,7 @@ import { events, view } from '@forge/bridge';
 import { createDiagramElement, createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
 import { TOOL_ICONS, createExportControl, createThemeControl, createToast } from './diagramTools.js';
 import { STEP, bindPointerAndWheel, bindZoomKeys, createZoomController } from './panZoom.js';
+import { createMinimap } from './minimap.js';
 import { BACKGROUNDS, THEMES, declaredTheme, isDarkTheme, preloadTheming, renderThemed, sourceTitle } from './theme.js';
 
 /** Modal context flag: the viewer resource opened by Modal() renders this view instead of the macro. */
@@ -119,7 +120,8 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
     const stage = el('div', 'mc-fs-stage');
     viewport.appendChild(stage);
     // The floating buttons are beside the viewport, not inside it, so a click on them never starts a pan.
-    const canvas = el('div', 'mc-fs-canvas');
+    // Fitted until the first zoom says otherwise, so the minimap doesn't flash in.
+    const canvas = el('div', 'mc-fs-canvas is-fitted');
     canvas.append(viewport, floating);
     root.append(toolbar, canvas, toastEl);
     document.body.replaceChildren(root);
@@ -141,7 +143,20 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
     root.classList.toggle('has-dark-canvas', isDarkTheme(themeId));
 
     const start = () => {
-        const zoom = createZoomController({ viewport, stage, diagram, readout });
+        // Bottom right of the canvas, shown only while zoomed in (CSS).
+        const minimap = createMinimap((x, y) => zoom.centerOn(x, y));
+        minimap.setDiagram(diagram);
+        canvas.appendChild(minimap.element);
+        const zoom = createZoomController({
+            viewport,
+            stage,
+            diagram,
+            readout,
+            onChange: (state) => {
+                canvas.classList.toggle('is-fitted', state.fitMode);
+                minimap.update(state);
+            },
+        });
         zoomIn.addEventListener('click', () => zoom.zoomBy(STEP));
         zoomOut.addEventListener('click', () => zoom.zoomBy(1 / STEP));
         fitBtn.addEventListener('click', () => zoom.fit());
@@ -159,6 +174,7 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
             themeId = nextThemeId;
             themeControl.setValue(nextThemeId);
             root.classList.toggle('has-dark-canvas', isDarkTheme(nextThemeId));
+            minimap.setDiagram(next);
             zoom.setDiagram(next);
         };
         // `announce: false` is for a theme the viewer applies by itself (Confluence dark mode): only a

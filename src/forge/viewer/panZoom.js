@@ -41,13 +41,18 @@ export function naturalSize(diagram) {
  *   insets?: { top?: number, right?: number, bottom?: number, left?: number },
  *   keepOwnMaxWidth?: boolean,
  *   maxFitWidth?: number,
- *   onChange?: (state: { scale: number, fitMode: boolean }) => void,
+ *   onChange?: (state: {
+ *     scale: number, fitMode: boolean,
+ *     visible: { x: number, y: number, width: number, height: number },
+ *     natural: { width: number, height: number },
+ *   }) => void,
  * }} options
  *   `padding` is the space kept around the diagram when it is fitted; `insets` overrides it per side
  *   (the page view keeps the top clear for its bar). `keepOwnMaxWidth` fits the
  *   diagram no wider than its own max-width (Mermaid caps an SVG at its natural width), so "fitted"
  *   on the page looks exactly as the page has always shown it. `maxFitWidth` (CSS px): fit no wider
- *   than this (the macro's size setting, e.g. Medium = 400px).
+ *   than this (the macro's size setting, e.g. Medium = 400px). `onChange` also gets the part of the
+ *   diagram on screen (`visible`) and its whole size (`natural`), both in the diagram's own units.
  */
 export function createZoomController({ viewport, stage, diagram, readout = null, padding = 24, insets = {}, keepOwnMaxWidth = false, maxFitWidth = Infinity, onChange }) {
     const pad = { top: padding, right: padding, bottom: padding, left: padding, ...insets };
@@ -89,7 +94,17 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
         if (readout) {
             readout.textContent = `${Math.round(state.scale * 100)}%`;
         }
-        onChange?.({ scale: state.scale, fitMode: state.fitMode });
+        onChange?.({
+            scale: state.scale,
+            fitMode: state.fitMode,
+            visible: {
+                x: -state.x / state.scale,
+                y: -state.y / state.scale,
+                width: viewport.clientWidth / state.scale,
+                height: viewport.clientHeight / state.scale,
+            },
+            natural,
+        });
     }
 
     function schedule() {
@@ -141,6 +156,14 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
         schedule();
     }
 
+    /** Moves the diagram (same zoom) so its point (x, y), in its own units, is in the middle of the view. */
+    function centerOn(x, y) {
+        state.x = viewport.clientWidth / 2 - x * state.scale;
+        state.y = viewport.clientHeight / 2 - y * state.scale;
+        state.fitMode = false;
+        schedule();
+    }
+
     function onResize() {
         if (state.fitMode) {
             fit();
@@ -168,7 +191,7 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
 
     const isFitted = () => state.fitMode;
 
-    return { zoomBy, zoomTo, fit, reset, panBy, onResize, setDiagram, fittedHeight, isFitted };
+    return { zoomBy, zoomTo, fit, reset, panBy, centerOn, onResize, setDiagram, fittedHeight, isFitted };
 }
 
 /**

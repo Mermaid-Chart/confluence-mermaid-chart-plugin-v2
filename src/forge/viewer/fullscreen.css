@@ -332,6 +332,55 @@ html.mc-page-dark #caption {
     color: #c7d1db;
 }
 
+/* Minimap (minimap.js): the whole diagram small at the bottom right, with a frame around the part on
+   screen. On the box, not the zoomed stage, so it never moves or scales. Only while zoomed in: when
+   the diagram fits, it would show what is already there. Hidden on narrow diagrams too. */
+.mc-minimap {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 5;
+    overflow: hidden;
+    border: 1px solid rgba(9, 30, 66, 0.14);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 2px 8px rgba(9, 30, 66, 0.16);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+.mc-minimap img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.mc-minimap-view {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #ff3670;
+    border-radius: 2px;
+    pointer-events: none;
+}
+.mc-box.is-dark .mc-minimap,
+.mc-fs-root.has-dark-canvas .mc-minimap {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(29, 33, 37, 0.9);
+}
+.mc-box.is-fitted .mc-minimap,
+.mc-fs-canvas.is-fitted .mc-minimap {
+    display: none;
+}
+@container (max-width: 420px) {
+    .mc-minimap {
+        display: none;
+    }
+}
+.mc-fs-canvas .mc-minimap {
+    right: 12px;
+    bottom: 12px;
+}
+
 /* Messages ("Link copied", Sync's status, theme and export problems), at the bottom of the box. */
 .mc-status {
     position: absolute;

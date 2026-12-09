@@ -32,6 +32,7 @@ import {
     createToast,
 } from './diagramTools.js';
 import { STEP, bindPointerAndWheel, bindZoomKeys, createZoomController } from './panZoom.js';
+import { createMinimap } from './minimap.js';
 import { BACKGROUNDS } from './theme.js';
 
 const MIN_BOX_HEIGHT = 240;
@@ -205,10 +206,13 @@ export function createInlineView({
     const badge = el('div', 'mc-badge');
     badge.innerHTML = `${MERMAID_LOGO}<span>Mermaid</span>`;
 
-    box.append(viewport, bars, badge, hint, statusEl);
+    let zoom = null;
+    // Bottom right, on the box like the badge; shown only while zoomed in (CSS).
+    const minimap = createMinimap((x, y) => zoom?.centerOn(x, y));
+
+    box.append(viewport, bars, badge, minimap.element, hint, statusEl);
     container.replaceChildren(box);
 
-    let zoom = null;
     const withZoom = (action) => () => zoom && action(zoom);
     zoomIn.addEventListener('click', withZoom((z) => z.zoomBy(STEP)));
     zoomOut.addEventListener('click', withZoom((z) => z.zoomBy(1 / STEP)));
@@ -248,7 +252,10 @@ export function createInlineView({
             insets: { top: BAR_STRIP, right: 0, bottom: BADGE_STRIP, left: 0 },
             keepOwnMaxWidth: true,
             maxFitWidth,
-            onChange: ({ fitMode }) => box.classList.toggle('is-fitted', fitMode),
+            onChange: (state) => {
+                box.classList.toggle('is-fitted', state.fitMode);
+                minimap.update(state);
+            },
         });
         bindPointerAndWheel(viewport, zoom, {
             wheelNeedsModifier: true,
@@ -275,6 +282,7 @@ export function createInlineView({
     function mount(diagram, darkHint) {
         stage.replaceChildren(diagram.element);
         current = diagram;
+        minimap.setDiagram(diagram);
         matchBackground(diagram, darkHint);
         if (!zoom) {
             start(diagram);
