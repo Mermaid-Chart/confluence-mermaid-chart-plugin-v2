@@ -94,6 +94,8 @@ export default function forgeRoutes(app, mermaidAPI) {
       if (latest.status !== 'synced') {
         return res.json(latest);
       }
+      // The time written into the macro's updatedAt: the page shows it as "Updated …" straight away.
+      const updatedAt = Date.now();
       const saved = await saveDiagramToPage({
         apiBaseUrl,
         userToken,
@@ -101,9 +103,10 @@ export default function forgeRoutes(app, mermaidAPI) {
         documentID,
         code: latest.code,
         svg: latest.svg,
+        now: () => updatedAt,
       });
       // 'unchanged' lets the button say the diagram is already up to date.
-      return res.json(saved === 'saved' ? latest : { status: saved });
+      return res.json(saved === 'saved' ? { ...latest, updatedAt: String(updatedAt) } : { status: saved });
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
       return res.status(500).json({ error: 'sync failed', details: e.message });

@@ -60,22 +60,28 @@ async function signIn() {
  * Adds a "Sync" button to the diagram of a published page. It fetches the diagram as it is
  * now in Mermaid Chart, saves it into the page and shows it in place. It is not offered while
  * the page is being edited: Confluence's editor bridge can't update this macro there.
- * @param {{ container: HTMLElement, documentID: string, pageId: string, render: (svg: string) => void }} options
- *   `render` replaces the container's children with the new diagram.
+ * @param {{
+ *   slot: HTMLElement, status: HTMLElement, documentID: string, pageId: string,
+ *   render: (svg: string, code: string, updatedAt: string) => void,
+ * }} options
+ *   `slot` takes the button (in the diagram's bar) and `status` the message (inlineView.js).
+ *   `render` shows the new diagram with its Mermaid source and the time it was saved to the page.
+ * @returns {{ sync: () => Promise<void> }} `sync` also runs after "Edit" saves in the Mermaid editor.
  */
-export function addSyncControl({ container, documentID, pageId, render }) {
+export function addSyncControl({ slot, status, documentID, pageId, render }) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'mc-sync';
-    // sync.css shows data-tooltip on hover and keyboard focus.
-    button.dataset.tooltip = 'Sync';
+    button.className = 'mc-bar-btn mc-sync';
+    button.title = 'Sync with Mermaid Chart';
     button.setAttribute('aria-label', 'Sync');
     button.innerHTML = SYNC_ICON;
 
     const notice = document.createElement('p');
-    notice.className = 'mc-sync-notice';
+    notice.className = 'mc-status-msg mc-sync-notice';
     notice.setAttribute('role', 'status');
     notice.hidden = true;
+    slot.appendChild(button);
+    status.appendChild(notice);
 
     // Saving the page can make Confluence reload this frame before Sync's reply arrives, so
     // remember a Sync in progress and let the reloaded frame say the diagram was updated.
@@ -96,10 +102,6 @@ export function addSyncControl({ container, documentID, pageId, render }) {
             return false;
         }
     };
-
-    // render() rebuilds the container, so look the button row up each time. The message sits in
-    // the same row, left of the button, so it is seen without scrolling on a tall diagram.
-    const placeButton = () => (container.querySelector('.mc-actions') ?? container).prepend(notice, button);
 
     let hideTimer;
     const showNotice = (status) => {
@@ -143,7 +145,8 @@ export function addSyncControl({ container, documentID, pageId, render }) {
             // The reply reached this frame, so it shows the result itself.
             takeRecentSync();
             if (result?.status === 'synced' && typeof result.svg === 'string') {
-                render(result.svg);
+                // updatedAt is what the backend wrote into the page; an older backend doesn't send it.
+                render(result.svg, result.code, String(result.updatedAt ?? Date.now()));
                 showNotice('updated');
             } else {
                 showNotice(result?.status ?? 'error');
@@ -155,20 +158,14 @@ export function addSyncControl({ container, documentID, pageId, render }) {
         } finally {
             button.disabled = false;
             button.classList.remove('is-syncing');
-            placeButton();
         }
     }
 
-    button.addEventListener('click', () => {
-        // The pointer is still over the button, so hide its label until the pointer leaves.
-        button.classList.add('mc-tooltip-off');
-        sync();
-    });
-    button.addEventListener('mouseleave', () => button.classList.remove('mc-tooltip-off'));
+    button.addEventListener('click', sync);
 
-    placeButton();
     // Confluence reloaded this frame after Sync saved the page.
     if (takeRecentSync()) {
         showNotice('updated');
     }
+    return { sync };
 }

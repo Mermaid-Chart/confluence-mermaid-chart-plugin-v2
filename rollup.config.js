@@ -3,17 +3,29 @@ import commonjs from '@rollup/plugin-commonjs';
 import terser from '@rollup/plugin-terser';
 import postcss from 'rollup-plugin-postcss';
 import copy from 'rollup-plugin-copy';
+import replace from '@rollup/plugin-replace';
 
 const production = process.env.NODE_ENV === 'production' || !process.env.ROLLUP_WATCH;
 
+// The viewer builds the Share link from this and never calls our server. Same default as the
+// remote server (api/index.js); build with MC_BASE_URL set for staging or production.
+const MC_BASE_URL = (process.env.MC_BASE_URL || 'https://test.mermaidchart.com').replace(/\/+$/, '');
+
 const forgeViewer = {
   input: 'src/forge/viewer/main.js',
+  // Not inlined into one file: the Mermaid library (theme switch in full screen) is large, so it
+  // stays in lazy chunks and only the full-screen view downloads it. The page view stays small.
   output: {
     format: 'es',
-    file: 'static/viewer/viewer.js',
-    inlineDynamicImports: true
+    dir: 'static/viewer',
+    entryFileNames: 'viewer.js',
+    chunkFileNames: 'chunks/[name]-[hash].js'
   },
   plugins: [
+    replace({
+      preventAssignment: true,
+      values: { __MC_BASE_URL__: JSON.stringify(MC_BASE_URL) }
+    }),
     copy({
       targets: [
         { src: 'src/forge/viewer/index.html', dest: 'static/viewer' },
