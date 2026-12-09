@@ -1,6 +1,7 @@
 import { h } from 'preact';
 import htm from 'htm';
 import { useEffect, useRef } from 'preact/hooks';
+import { buildFrameUrl, pickerPath } from '../../../utils/frameUrl.js';
 import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
 import {
   getImageDataURI,
@@ -13,7 +14,7 @@ installSvgSanitizer(DOMPurify);
 
 const html = htm.bind(h);
 
-function SvgInlinePreview({ svgMarkup }) {
+export function SvgInlinePreview({ svgMarkup }) {
   const ref = useRef();
   useEffect(() => {
     if (!ref.current) {
@@ -40,7 +41,7 @@ function SvgInlinePreview({ svgMarkup }) {
   return html`<div class="image svg-inline" ref=${ref} />`;
 }
 
-export function Diagram({ document, onOpenFrame, mcAccessToken }) {
+export function Diagram({ document, onOpenFrame, mcAccessToken, moduleKey }) {
   let image = '';
   if (document.documentID) {
     const svgMarkup = document.diagramImage
@@ -60,14 +61,8 @@ export function Diagram({ document, onOpenFrame, mcAccessToken }) {
     }
   }
 
-  const buildUrl = (pathname) => {
-    return `${window.MC_BASE_URL}/oauth/frame/?token=${mcAccessToken}&redirect=${pathname}`;
-  };
-
   const onSelect = () => {
-    onOpenFrame(
-      buildUrl(`/app/plugins/confluence/select?pluginSource=confluence`),
-    );
+    onOpenFrame(buildFrameUrl(window.MC_BASE_URL, mcAccessToken, pickerPath(moduleKey)));
     return false;
   };
 

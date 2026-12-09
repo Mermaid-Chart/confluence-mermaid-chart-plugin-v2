@@ -1,0 +1,437 @@
+/* "Diagram from your selection" — Figma 05 (node 157:189). */
+
+/* general.css colours and sizes every element (*); let the dialog's text inherit instead. */
+.gen * {
+  color: inherit;
+  font-size: inherit;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+}
+
+.gen {
+  display: flex;
+  flex-direction: column;
+  width: 660px;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid #f2f3f7;
+  border-radius: 12px;
+  background: #fff;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  color: #242329;
+}
+
+.gen button {
+  margin: 0;
+  font-family: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.gen button:disabled {
+  cursor: default;
+}
+
+/* Design icons: the glyph centred in its box. */
+.gen-ic {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.gen-ic img {
+  display: block;
+}
+.gen-ic-close img {
+  width: 9.4px;
+  height: 9.4px;
+}
+.gen-ic-code img {
+  width: 17.4px;
+  height: 12.1px;
+}
+.gen-ic-draft img {
+  width: 12px;
+  height: 16px;
+}
+.gen-ic-add img {
+  width: 13px;
+  height: 13px;
+}
+.gen-ic-send img {
+  width: 11.4px;
+  height: 11.7px;
+}
+
+/* Header */
+.gen-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 16px 16px 20px;
+}
+.gen-logo {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.gen .gen-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  color: #242329;
+  white-space: nowrap;
+}
+.gen .gen-badge {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid #cecedb;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: #57546c;
+  white-space: nowrap;
+}
+.gen-spacer {
+  flex: 1;
+}
+.gen .gen-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+}
+.gen .gen-close:hover {
+  background: #f2f3f7;
+}
+
+/* Preview, caption and composer */
+.gen-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.gen-stage {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+.gen-stage-split {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.gen-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 250px;
+  overflow: hidden;
+  border: 1px solid #f2f3f7;
+  border-radius: 8px;
+  background-color: #fff;
+  background-image: radial-gradient(#cecedb 1px, transparent 1.2px);
+  background-position: 7px 7px;
+  background-size: 14px 14px;
+}
+
+.gen-chips {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+}
+.gen .gen-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: #f2f3f7;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #16141e;
+}
+.gen .gen-chip-label {
+  padding: 0 4px;
+}
+.gen .gen-chip-code {
+  background: #feeef4;
+  color: #f84594;
+}
+.gen .gen-chip-code.is-on {
+  box-shadow: inset 0 0 0 1px #f84594;
+}
+
+.gen-preview {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 52px 16px 16px;
+}
+.gen-preview .svg-inline {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+.gen-preview svg {
+  max-width: 100%;
+  max-height: 100%;
+  height: auto;
+}
+
+.gen-canvas-center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #57546c;
+}
+.gen-canvas-center p {
+  margin: 0;
+}
+.gen-spinner {
+  width: 32px;
+  height: 32px;
+}
+
+.gen-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: auto 11px 11px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.gen .gen-failed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #e4e4eb;
+  border-radius: 999px;
+  background: #fff;
+  font-weight: 500;
+  color: #16141e;
+}
+.gen-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+.gen .gen-failed-text {
+  color: #57546c;
+}
+.gen .gen-soft {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid #e4e4eb;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+  color: #16141e;
+}
+.gen .gen-soft:hover {
+  background: #f2f3f7;
+}
+
+.gen .gen-code {
+  width: 100%;
+  height: 250px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #f2f3f7;
+  border-radius: 8px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #16141e;
+  resize: none;
+}
+
+.gen .gen-caption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: #57546c;
+}
+
+/* Composer */
+.gen-prompt {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid #cecedb;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 4px 16px -9px rgba(15, 23, 42, 0.21), 0 1px 5px -2px rgba(15, 23, 42, 0.14);
+}
+.gen-prompt:focus-within {
+  border-color: #8585a4;
+}
+.gen-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+.gen .gen-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #e4e4eb;
+  border-radius: 999px;
+  background: #f2f3f7;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #5f5d7a;
+}
+.gen .gen-attachment-remove {
+  display: flex;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+.gen-prompt-body {
+  padding: 12px;
+}
+.gen .gen-prompt-input {
+  display: block;
+  width: 100%;
+  min-height: 20px;
+  margin: 0;
+  padding: 0 0 0 6px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  color: #242329;
+  resize: none;
+  outline: none;
+}
+.gen .gen-prompt-input::placeholder {
+  color: #5f5d7a;
+}
+.gen-prompt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 6px;
+}
+.gen .gen-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+}
+.gen .gen-add:hover {
+  background: #f2f3f7;
+}
+.gen .gen-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: #16141e;
+}
+/* The exported arrow is grey (#8585a4); white on the dark enabled button. */
+.gen .gen-send:not(:disabled) img {
+  filter: brightness(0) invert(1);
+}
+.gen .gen-send:disabled {
+  background: #e4e4eb;
+}
+
+/* Footer */
+.gen-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-top: 1px solid #e4e4eb;
+}
+.gen-actions {
+  display: flex;
+  gap: 8px;
+}
+.gen .gen-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.gen .gen-btn > span {
+  padding: 0 4px;
+}
+.gen .gen-primary {
+  border: 1px solid #16141e;
+  background: #16141e;
+  color: #fbfbfc;
+}
+.gen .gen-secondary {
+  border: 1px solid #e4e4eb;
+  background: #fff;
+  color: #16141e;
+}
+.gen .gen-secondary:hover:not(:disabled) {
+  background: #f2f3f7;
+}
+.gen .gen-btn:disabled {
+  opacity: 0.5;
+}
+.gen .gen-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: #57546c;
+}
+.gen .gen-note strong {
+  font-weight: 600;
+  color: #242329;
+}
+.gen .gen-note-error {
+  color: #c9372c;
+}

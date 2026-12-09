@@ -33,8 +33,42 @@ Remote routes:
 |---|---|
 | `GET /forge/editor-init` | Returns `MC_BASE_URL`, the stored Mermaid Chart user and token, or a new sign-in URL + state. |
 | `GET /forge/check_token?state=` | Returns the token once sign-in has finished and saves it to the user property; 404 until then. |
+| `POST /forge/sync?documentID=&pageId=` | Saves the diagram as it is now in Mermaid Chart into the published page. |
+| `GET /forge/diagrams` | The user's Mermaid Chart diagrams across projects, newest first, for the Insert search. |
+| `POST /forge/diagrams/use?documentID=` | An existing diagram as it is now, as macro config. |
+| `POST /forge/ai/saved` | Saves an AI-generated diagram for this page and user (Redis, 7 days). |
+| `GET /forge/ai/saved?pageId=` | The diagram saved for this page, if any, listed first in the Insert search. |
+| `POST /forge/ai/saved/use?pageId=` | Turns the saved diagram into macro config (creates it in Mermaid Chart if needed) and clears it. |
+| `POST /forge/ai/open-in-editor` | Creates the diagram in Mermaid Chart, saves it for the page, returns the editor URL. |
 | `POST /forge/logout` | Clears the stored token. |
 | `GET /callback` | OAuth redirect target for Mermaid Chart sign-in. |
+
+## Create a diagram from selected text (AI)
+
+Design: Figma "living-diagrams", section 02 (screens 05, 18, 19, 20). Select text on a published page and choose **Create Mermaid diagram** (`confluence:contextMenu`, resource `src/forge/generator`).
+
+```
+Selected text ─ dialog (Custom UI, design 05)
+  ├─ invoke generateDiagram         → Forge function (src/index.js) → Forge LLMs chat(), claude-haiku-5-5
+  │    drafts on open; the prompt box regenerates (selection attached as context, or detached)
+  ├─ mermaid.parse/render           → preview; one automatic repair request on a parse error
+  ├─ Save for this page             → POST /forge/ai/saved (Redis, per site + page + user, 7 days)
+  ├─ Copy code
+  └─ Open in editor                 → POST /forge/ai/open-in-editor: creates it in Mermaid Chart,
+                                       saves it for the page, opens the Mermaid Chart editor
+/mermaid → Insert Mermaid diagram (search, designs 19b/19c, src/forge/editor/search.js)
+  ├─ GET /forge/diagrams + GET /forge/ai/saved → results, the saved diagram first
+  ├─ Insert (or ↵)  → POST /forge/ai/saved/use or /forge/diagrams/use → macro config at Large,
+  │                    captioned with the diagram title (design 20)
+  ├─ Open           → the Mermaid Chart editor in the macro; its Save inserts the diagram
+  └─ no diagrams    → "No diagrams yet" with Create Mermaid diagram (19c)
+```
+
+- The dialog does not write into the page: Forge apps can't insert at a selection, so the design saves the diagram and `/mermaid` inserts it where the user types.
+- Forge can't add a per-page entry to the slash menu or hide a macro, so the saved diagram is the first search result in **Insert Mermaid diagram**, and 19c is an empty state inside that search.
+- Icons are the Figma exports in `public/design-icons/`, copied into the editor and generator bundles. The dialog has no `viewportSize`, so it sizes to the 660px design.
+- Forge LLMs is billed to the app developer per token, with no free allowance. The model is `DIAGRAM_MODEL` in `src/index.js`; prompts are in `utils/aiPrompt.js`.
+- Adding the `llm` module is a major version: site admins must approve the upgrade.
 
 ## What deploys where
 

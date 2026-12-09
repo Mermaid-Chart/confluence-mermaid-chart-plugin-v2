@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import htm from 'htm';
 import { view } from '@forge/bridge';
 import { Diagram } from './diagram.js';
+import { remoteInvoke } from './remote.js';
+import { DiagramSearch } from './search.js';
+import { buildFrameUrl, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
 import {
   compressForConfluence,
   calculateDataSize,
@@ -33,6 +36,10 @@ function looksLikeMermaidSource(value) {
   );
 }
 
+// "Insert Mermaid diagram" shows the Mermaid Chart search page (pickerPath), the same search
+// as the Mermaid Chart app. true switches it to the in-dialog DiagramSearch (search.js) instead.
+const useNativeSearch = false;
+
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
 
@@ -40,12 +47,20 @@ export function Form({ mcAccessToken, onLogout }) {
   const [iframeURL, setIframeURL] = useState('');
   const [initialized, setInitialized] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // Which slash command added the macro: "Insert" opens search, "Create" the picker.
+  const [moduleKey, setModuleKey] = useState();
+  // "Insert Mermaid diagram" opens the diagram search (design 19b) instead of the picker.
+  const [showSearch, setShowSearch] = useState(false);
+  // A diagram saved for this page from selected text (designs 18–20), listed first in the search.
+  const [saved, setSaved] = useState(null);
+  const [searchState, setSearchState] = useState({ busy: false, error: '' });
+  const pageIdRef = useRef('');
+  // Set while the editor was opened from the search, so Cancel goes back to it.
+  const searchDataRef = useRef(null);
   const saveInFlightRef = useRef(false);
   const iframeRef = useRef();
 
-  const buildUrl = (pathname) => {
-    return `${window.MC_BASE_URL}/oauth/frame/?token=${mcAccessToken}&redirect=${pathname}`;
-  };
+  const buildUrl = (pathname) => buildFrameUrl(window.MC_BASE_URL, mcAccessToken, pathname);
 
   const [data, setData] = useState({
     caption: '',
@@ -143,6 +158,7 @@ export function Form({ mcAccessToken, onLogout }) {
   useEffect(() => {
     (async () => {
       const context = await view.getContext();
+      setModuleKey(context?.moduleKey);
       const config = context?.extension?.config || {};
       const {
         __bodyContent,
@@ -163,6 +179,23 @@ export function Form({ mcAccessToken, onLogout }) {
 
       setData(next);
       dataRef.current = next;
+
+      // A new "Insert" macro searches the user's diagrams, a saved one for this page first.
+      const pageId = context?.extension?.content?.id;
+      pageIdRef.current = pageId ? String(pageId) : '';
+      const searching =
+        useNativeSearch && !params.documentID && context?.moduleKey === insertMacroKey;
+      setShowSearch(searching);
+      if (searching && pageIdRef.current) {
+        try {
+          const found = await remoteInvoke(
+            `/forge/ai/saved?pageId=${encodeURIComponent(pageIdRef.current)}`,
+          );
+          setSaved(found?.saved || null);
+        } catch (e) {
+          console.error({ err: e.message }, 'saved diagram lookup failed');
+        }
+      }
       setInitialized(true);
 
       if (params.documentID) {
@@ -199,6 +232,12 @@ export function Form({ mcAccessToken, onLogout }) {
       switch (action) {
         case 'cancel':
           setIframeURL('');
+          if (searchDataRef.current) {
+            dataRef.current = searchDataRef.current;
+            setData(searchDataRef.current);
+            searchDataRef.current = null;
+            setShowSearch(true);
+          }
           break;
 
         case 'logout':
@@ -228,6 +267,101 @@ export function Form({ mcAccessToken, onLogout }) {
     };
   }, []);
 
+  const failureMessages = {
+    'signed-out': 'Sign in to Mermaid Chart again, then try once more.',
+    'limit-reached': 'Your Mermaid Chart plan has reached its diagram limit.',
+    'no-project': 'Your Mermaid Chart account has no project to save the diagram in.',
+    'render-error': "Mermaid Chart couldn't draw this diagram.",
+    deleted: 'This diagram has been deleted in Mermaid Chart.',
+    'no-access': "You don't have access to this diagram any more.",
+  };
+
+  /** The picked result as it is now in Mermaid Chart, or null after telling the user why not. */
+  const prepareResult = async (result) => {
+    const prepared = result.saved
+      ? await remoteInvoke(`/forge/ai/saved/use?pageId=${encodeURIComponent(pageIdRef.current)}`, {
+          method: 'POST',
+        })
+      : await remoteInvoke(
+          `/forge/diagrams/use?documentID=${encodeURIComponent(result.diagram.documentID)}`,
+          { method: 'POST' },
+        );
+    if (prepared.status === 'none') {
+      setSaved(null);
+      setSearchState({ busy: false, error: 'The saved diagram has already been used.' });
+      return null;
+    }
+    if (prepared.status !== 'ready') {
+      setSearchState({
+        busy: false,
+        error: failureMessages[prepared.status] ?? "Couldn't add the diagram. Please try again.",
+      });
+      return null;
+    }
+    if (result.saved) {
+      setSaved(null);
+    }
+    return prepared.diagram;
+  };
+
+  // Design 20: inserted at Large (content width), captioned with the diagram title.
+  const macroDataFor = (diagram) => ({
+    ...dataRef.current,
+    documentID: diagram.documentID,
+    projectID: diagram.projectID,
+    major: diagram.major,
+    minor: diagram.minor,
+    caption: diagram.title || '',
+    size: 'Large',
+    ...(diagram.svg
+      ? { diagramImage: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram.svg)}`, mcSourceCode: diagram.code }
+      : {}),
+  });
+
+  const insertResult = async (result) => {
+    setSearchState({ busy: true, error: '' });
+    try {
+      const diagram = await prepareResult(result);
+      if (!diagram) {
+        return;
+      }
+      const merged = macroDataFor(diagram);
+      dataRef.current = merged;
+      setData(merged);
+      // On success the editor closes; on failure saveDiagram has already told the user.
+      await saveDiagram();
+      setSearchState({ busy: false, error: '' });
+    } catch (e) {
+      console.error({ err: e.message }, 'inserting diagram failed');
+      setSearchState({ busy: false, error: "Couldn't add the diagram. Please try again." });
+    }
+  };
+
+  // Open: the diagram in the Mermaid Chart editor; its Save inserts it into the page.
+  const openResult = async (result) => {
+    setSearchState({ busy: true, error: '' });
+    try {
+      const diagram = result.saved ? await prepareResult(result) : { ...result.diagram, svg: '' };
+      if (!diagram) {
+        return;
+      }
+      searchDataRef.current = dataRef.current;
+      const merged = macroDataFor(diagram);
+      dataRef.current = merged;
+      setData(merged);
+      setSearchState({ busy: false, error: '' });
+      setShowSearch(false);
+      setIframeURL(
+        buildUrl(
+          `/app/projects/${diagram.projectID}/diagrams/${diagram.documentID}/version/v${diagram.major}.${diagram.minor}/edit?pluginSource=confluence`,
+        ),
+      );
+    } catch (e) {
+      console.error({ err: e.message }, 'opening diagram failed');
+      setSearchState({ busy: false, error: "Couldn't open the diagram. Please try again." });
+    }
+  };
+
   if (iframeURL) {
     const iframeData = {
       document: data,
@@ -247,6 +381,25 @@ export function Form({ mcAccessToken, onLogout }) {
     `;
   }
 
+  if (showSearch && !data.documentID) {
+    return html`
+      <div class="ds-page">
+        <${DiagramSearch}
+          saved=${saved}
+          busy=${searchState.busy || isSaving}
+          error=${searchState.error}
+          onInsert=${insertResult}
+          onOpen=${openResult}
+          onCreate=${() => {
+            setShowSearch(false);
+            setIframeURL(buildUrl(pickerPath('mermaid')));
+          }}
+          onClose=${() => view.close()}
+        />
+      </div>
+    `;
+  }
+
   return html`
     <${Fragment}>
       ${isSaving &&
@@ -258,6 +411,7 @@ export function Form({ mcAccessToken, onLogout }) {
           document=${data}
           onOpenFrame=${onOpenFrame}
           mcAccessToken=${mcAccessToken}
+          moduleKey=${moduleKey}
         />
       </div>
     <//>

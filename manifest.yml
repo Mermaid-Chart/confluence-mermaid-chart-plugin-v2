@@ -20,8 +20,8 @@ modules:
       resource: viewer
       resolver:
         function: resolver
-      title: Mermaid chart
-      description: Insert Mermaid chart diagram
+      title: Create Mermaid diagram
+      description: Describe it, paste code or start blank
       icon: resource:viewer;mermaid-icon.svg
       unlicensedAccess:
         - unlicensed
@@ -31,6 +31,42 @@ modules:
         title: Mermaid
         viewportSize: fullscreen
         openOnInsert: true
+    # "/Insert Mermaid diagram": opens title search to pick an existing diagram. Pages keep
+    # this key for every diagram inserted this way, so the module must never be removed.
+    # Key must match insertMacroKey in utils/frameUrl.js.
+    - key: mermaid-insert
+      resource: viewer
+      resolver:
+        function: resolver
+      title: Insert Mermaid diagram
+      description: Search your diagrams and insert one
+      icon: resource:viewer;mermaid-icon.svg
+      unlicensedAccess:
+        - unlicensed
+        - anonymous
+      config:
+        resource: editor
+        title: Insert Mermaid diagram
+        # The size of the search card in the design (19b), so the dialog is just the card over
+        # Confluence's dimmed page. Custom sizes are a Forge Preview feature.
+        viewportSize:
+          width: 511px
+          height: 338px
+        openOnInsert: true
+  confluence:contextMenu:
+    # Select text on a published page, then "Create Mermaid diagram" (design 05).
+    - key: generate-mermaid-diagram
+      resource: generator
+      resolver:
+        function: resolver
+      title: Create Mermaid diagram
+      description: Draft a Mermaid diagram from the selected text with AI
+      # No viewportSize: the inline dialog sizes itself to the 660px design (05).
+  llm:
+    # Forge LLMs (Atlassian-hosted Claude) writes the diagram; usage is billed to the app.
+    - key: mermaid-llm
+      model:
+        - claude
   function:
     - key: resolver
       handler: index.handler
@@ -39,6 +75,8 @@ resources:
     path: static/viewer
   - key: editor
     path: static/editor
+  - key: generator
+    path: static/generator
 permissions:
   scopes:
     - read:app-user-token
