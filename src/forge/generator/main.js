@@ -160,6 +160,8 @@ function App({ initialContext, inModal }) {
   // 'signin' or 'credits' when the failure needs the user to act in Mermaid Chart.
   const [blocked, setBlocked] = useState({ reason: '', upgradeUrl: '' });
   const lastRequestRef = useRef(null);
+  // True while the Mermaid Chart sign-in tab is open.
+  const [signingIn, setSigningIn] = useState(false);
   const renderTimer = useRef();
   const promptRef = useRef();
 
@@ -238,15 +240,17 @@ function App({ initialContext, inModal }) {
 
   /** Sign in to Mermaid Chart in a new tab, then repeat the request that needed it. */
   const signInAndRetry = async () => {
-    setNote({ text: 'Finish signing in to Mermaid Chart in the new tab…', error: false });
+    setSigningIn(true);
+    setNote({ text: '', error: false });
     try {
       await signIn();
-      setNote({ text: '', error: false });
+      setSigningIn(false);
       const last = lastRequestRef.current;
       if (last) {
         generate(last);
       }
     } catch (e) {
+      setSigningIn(false);
       setNote({ text: e.message || 'Sign-in was not completed.', error: true });
     }
   };
@@ -420,19 +424,41 @@ function App({ initialContext, inModal }) {
           </div>`}
           ${!generating && diagram.svg && html`<div class="gen-preview"><${SvgInlinePreview} svgMarkup=${diagram.svg} /></div>`}
           ${phase === 'failed' &&
+          blocked.reason === 'signin' &&
+          html`<div class="gen-blocked" role="alert">
+            <img class="gen-blocked-logo" src="./design-icons/mermaid-logo.svg" alt="" />
+            <p class="gen-blocked-title">
+              ${signingIn ? 'Finish signing in to Mermaid Chart' : 'Sign in to Mermaid Chart'}
+            </p>
+            <p class="gen-blocked-text">
+              ${signingIn
+                ? 'Complete sign-in in the new tab. Your diagram is drawn as soon as you are signed in.'
+                : 'Mermaid AI draws diagrams with your Mermaid Chart account. Sign in to draw this one.'}
+            </p>
+            <button type="button" class="gen-btn gen-primary gen-blocked-button" disabled=${signingIn} onClick=${signInAndRetry}>
+              ${signingIn && html`<img src="./spinner.svg" alt="" class="gen-button-spinner" />`}
+              <span>${signingIn ? 'Waiting for sign-in…' : 'Sign in to Mermaid Chart'}</span>
+            </button>
+          </div>`}
+          ${phase === 'failed' &&
+          blocked.reason === 'credits' &&
+          html`<div class="gen-blocked" role="alert">
+            <img class="gen-blocked-logo" src="./design-icons/mermaid-logo.svg" alt="" />
+            <p class="gen-blocked-title">You're out of Mermaid AI credits</p>
+            <p class="gen-blocked-text">Upgrade your Mermaid Chart plan to keep drawing diagrams with Mermaid AI.</p>
+            ${blocked.upgradeUrl &&
+            html`<button type="button" class="gen-btn gen-primary gen-blocked-button" onClick=${() => router.open(blocked.upgradeUrl)}>
+              <span>Upgrade plan</span>
+            </button>`}
+          </div>`}
+          ${phase === 'failed' &&
+          !blocked.reason &&
           html`<div class="gen-failed" role="alert">
             <span class="gen-failed-pill"><span class="gen-dot" />Generation failed</span>
             <span class="gen-failed-text">${failure}</span>
-            ${blocked.reason === 'signin' &&
-            html`<button type="button" class="gen-soft" onClick=${signInAndRetry}>Sign in to Mermaid Chart</button>`}
-            ${blocked.reason === 'credits' &&
-            blocked.upgradeUrl &&
-            html`<button type="button" class="gen-soft" onClick=${() => router.open(blocked.upgradeUrl)}>Upgrade plan</button>`}
-            ${!blocked.reason &&
-            ((attached && words > 0) || prompt.trim()) &&
+            ${((attached && words > 0) || prompt.trim()) &&
             html`<button type="button" class="gen-soft" onClick=${() => (lastRequestRef.current ? generate(lastRequestRef.current) : send())}>Try again</button>`}
-            ${!blocked.reason &&
-            html`<button type="button" class="gen-soft" onClick=${describeMyself}>Describe the steps myself</button>`}
+            <button type="button" class="gen-soft" onClick=${describeMyself}>Describe the steps myself</button>
           </div>`}
         </div>
 
