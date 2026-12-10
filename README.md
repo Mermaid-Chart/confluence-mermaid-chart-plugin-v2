@@ -36,6 +36,9 @@ Remote routes:
 | `POST /forge/sync?documentID=&pageId=` | Saves the diagram as it is now in Mermaid Chart into the published page. |
 | `GET /forge/diagrams` | The user's Mermaid Chart diagrams across projects, newest first, for the Insert search. |
 | `POST /forge/diagrams/use?documentID=` | An existing diagram as it is now, as macro config. |
+| `POST /forge/ai/generate` | Mermaid AI draws or updates the diagram (chat on a draft diagram in the user's account). |
+| `POST /forge/ai/repair` | Mermaid AI fixes code Mermaid could not parse. |
+| `POST /forge/ai/discard` | Deletes the dialog's draft when it is closed without keeping the diagram. |
 | `POST /forge/ai/saved` | Saves an AI-generated diagram for this page and user (Redis, 7 days). |
 | `GET /forge/ai/saved?pageId=` | The diagram saved for this page, if any, listed first in the Insert search. |
 | `POST /forge/ai/saved/use?pageId=` | Turns the saved diagram into macro config (creates it in Mermaid Chart if needed) and clears it. |
@@ -49,13 +52,16 @@ Design: Figma "living-diagrams", section 02 (screens 05, 18, 19, 20). Select tex
 
 ```
 Selected text ─ dialog (Custom UI, design 05)
-  ├─ invoke generateDiagram         → Forge function (src/index.js) → Forge LLMs chat(), claude-haiku-5-5
-  │    drafts on open; the prompt box regenerates (selection attached as context, or detached)
-  ├─ mermaid.parse/render           → preview; one automatic repair request on a parse error
+  ├─ POST /forge/ai/generate        → Mermaid AI chat (/rest-api/openai/chat, as the SDK's diagramChat)
+  │    first call creates an empty draft diagram in the user's first project (chat needs one);
+  │    follow-up prompts continue the same chat thread on that draft
+  ├─ mermaid.parse/render           → preview; on a parse error one POST /forge/ai/repair
+  │                                    (/rest-api/openai/repair)
+  ├─ × Close                        → POST /forge/ai/discard deletes the unkept draft
   ├─ Save for this page             → POST /forge/ai/saved (Redis, per site + page + user, 7 days)
   ├─ Copy code
-  └─ Open in editor                 → POST /forge/ai/open-in-editor: creates it in Mermaid Chart,
-                                       saves it for the page, opens the Mermaid Chart editor
+  └─ Open in editor                 → POST /forge/ai/open-in-editor: the draft becomes the diagram,
+                                       saved for the page, opened in the Mermaid Chart editor
 /mermaid → Insert Mermaid diagram (search, designs 19b/19c, src/forge/editor/search.js)
   ├─ GET /forge/diagrams + GET /forge/ai/saved → results, the saved diagram first
   ├─ Insert (or ↵)  → POST /forge/ai/saved/use or /forge/diagrams/use → macro config at Large,
@@ -66,9 +72,11 @@ Selected text ─ dialog (Custom UI, design 05)
 
 - The dialog does not write into the page: Forge apps can't insert at a selection, so the design saves the diagram and `/mermaid` inserts it where the user types.
 - Forge can't add a per-page entry to the slash menu or hide a macro, so the saved diagram is the first search result in **Insert Mermaid diagram**, and 19c is an empty state inside that search.
-- Icons are the Figma exports in `public/design-icons/`, copied into the editor and generator bundles. The dialog has no `viewportSize`, so it sizes to the 660px design.
-- Forge LLMs is billed to the app developer per token, with no free allowance. The model is `DIAGRAM_MODEL` in `src/index.js`; prompts are in `utils/aiPrompt.js`.
-- Adding the `llm` module is a major version: site admins must approve the upgrade.
+- Icons are the Figma exports in `public/design-icons/`, copied into the editor and generator bundles.
+- Confluence sizes and places the menu's inline dialog itself (small, and off screen for text low on the page), so the inline dialog only opens the dialog in a centred Forge modal (660×620, or `large` if custom sizes are refused). If no modal can open, the dialog shows in the inline dialog. The modal closes only with ×, so unkept drafts are deleted.
+- Mermaid AI uses the signed-in user's Mermaid Chart AI credits; the dialog asks for sign-in first, and shows an upgrade link when the credits are used up (HTTP 402). The message is built in `utils/aiPrompt.js`; the calls are in `utils/mermaidAi.js`.
+- Drafts are marked in Redis (`ai-draft:*`, 1 day). Only marked drafts are chatted on, overwritten or deleted. Saving or opening a draft writes the dialog's code into it and unmarks it, so later edits in the editor are never overwritten. A draft left by closing the dialog some other way than × stays in the user's project.
+- Calls from the dialog go through the Forge function to the remote, which Forge stops after 25 seconds; a slower Mermaid AI reply fails as an error.
 
 ## What deploys where
 

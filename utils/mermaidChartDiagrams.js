@@ -3,32 +3,35 @@
  * diagrams made from selected page text.
  */
 
+const jsonHeaders = (token) => ({
+  Authorization: `Bearer ${token}`,
+  Accept: 'application/json',
+  'Content-Type': 'application/json',
+});
+
+/** Logs a failed Mermaid Chart call and turns it into a status. */
+async function failure(step, response) {
+  const detail = await Promise.resolve(response.text?.()).catch(() => '');
+  console.error({ step, status: response.status, detail: String(detail ?? '').slice(0, 500) }, 'Mermaid Chart call failed');
+  if (response.status === 401) {
+    return { status: 'signed-out' };
+  }
+  // Free accounts have a diagram limit; Mermaid Chart answers 402/403 when it is reached.
+  if (response.status === 402 || response.status === 403) {
+    return { status: 'limit-reached' };
+  }
+  return { status: 'error' };
+}
+
 /**
- * Creates a diagram holding `code` in the user's first Mermaid Chart project.
+ * Creates an empty diagram in the user's first Mermaid Chart project.
  * @returns {Promise<
- *   | { status: 'created', documentID: string, projectID: string, major: number, minor: number }
+ *   | { status: 'created', document: object, documentID: string, projectID: string, major: number, minor: number }
  *   | { status: 'signed-out' | 'no-project' | 'limit-reached' | 'error' }
  * >}
  */
-export async function createMermaidChartDiagram({ baseURL, token, code, title, fetchImpl = fetch }) {
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-  };
-  const failure = async (step, response) => {
-    const detail = await Promise.resolve(response.text?.()).catch(() => '');
-    console.error({ step, status: response.status, detail: String(detail ?? '').slice(0, 500) }, 'Mermaid Chart call failed');
-    if (response.status === 401) {
-      return { status: 'signed-out' };
-    }
-    // Free accounts have a diagram limit; Mermaid Chart answers 402/403 when it is reached.
-    if (response.status === 402 || response.status === 403) {
-      return { status: 'limit-reached' };
-    }
-    return { status: 'error' };
-  };
-
+export async function createEmptyMermaidChartDiagram({ baseURL, token, fetchImpl = fetch }) {
+  const headers = jsonHeaders(token);
   const projectsResponse = await fetchImpl(`${baseURL}/rest-api/projects`, { headers });
   if (!projectsResponse.ok) {
     return failure('list-projects', projectsResponse);
@@ -52,28 +55,76 @@ export async function createMermaidChartDiagram({ baseURL, token, code, title, f
     console.error({ document: JSON.stringify(document).slice(0, 300) }, 'Mermaid Chart: create returned no documentID');
     return { status: 'error' };
   }
-
-  const setResponse = await fetchImpl(
-    `${baseURL}/rest-api/documents/${encodeURIComponent(document.documentID)}`,
-    { method: 'PUT', headers, body: JSON.stringify({ ...document, code, title }) },
-  );
-  const setResult = setResponse.ok ? await setResponse.json().catch(() => ({})) : null;
-  if (!setResponse.ok || setResult?.result === 'failed') {
-    const outcome = setResponse.ok
-      ? (console.error({ step: 'set-code', error: String(JSON.stringify(setResult?.error)).slice(0, 500) }, 'Mermaid Chart call failed'),
-        { status: 'error' })
-      : await failure('set-code', setResponse);
-    await deleteMermaidChartDiagram({ baseURL, token, documentID: document.documentID, fetchImpl });
-    return outcome;
-  }
-
   return {
     status: 'created',
+    document,
     documentID: document.documentID,
     projectID: document.projectID ?? projectID,
     major: document.major ?? 0,
     minor: document.minor ?? 1,
   };
+}
+
+/**
+ * Writes `code` and `title` into a diagram. `document` is the diagram as Mermaid Chart
+ * returned it; it is read first when not given.
+ * @returns {Promise<{ status: 'saved', document: object } | { status: 'signed-out' | 'limit-reached' | 'error' }>}
+ *   `document` is the diagram as read before the write (ids and version).
+ */
+export async function setMermaidChartDiagramCode({ baseURL, token, documentID, code, title, document, fetchImpl = fetch }) {
+  const headers = jsonHeaders(token);
+  const url = `${baseURL}/rest-api/documents/${encodeURIComponent(documentID)}`;
+  let current = document;
+  if (!current) {
+    const response = await fetchImpl(url, { headers });
+    if (!response.ok) {
+      return failure('read-diagram', response);
+    }
+    current = await response.json();
+  }
+  const setResponse = await fetchImpl(url, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ ...current, code, title }),
+  });
+  if (!setResponse.ok) {
+    return failure('set-code', setResponse);
+  }
+  const setResult = await setResponse.json().catch(() => ({}));
+  if (setResult?.result === 'failed') {
+    console.error({ step: 'set-code', error: String(JSON.stringify(setResult?.error)).slice(0, 500) }, 'Mermaid Chart call failed');
+    return { status: 'error' };
+  }
+  return { status: 'saved', document: current };
+}
+
+/**
+ * Creates a diagram holding `code` in the user's first Mermaid Chart project.
+ * @returns {Promise<
+ *   | { status: 'created', documentID: string, projectID: string, major: number, minor: number }
+ *   | { status: 'signed-out' | 'no-project' | 'limit-reached' | 'error' }
+ * >}
+ */
+export async function createMermaidChartDiagram({ baseURL, token, code, title, fetchImpl = fetch }) {
+  const created = await createEmptyMermaidChartDiagram({ baseURL, token, fetchImpl });
+  if (created.status !== 'created') {
+    return created;
+  }
+  const { document, ...ref } = created;
+  const set = await setMermaidChartDiagramCode({
+    baseURL,
+    token,
+    documentID: ref.documentID,
+    code,
+    title,
+    document,
+    fetchImpl,
+  });
+  if (set.status !== 'saved') {
+    await deleteMermaidChartDiagram({ baseURL, token, documentID: ref.documentID, fetchImpl });
+    return set;
+  }
+  return ref;
 }
 
 /** Removes a diagram we created when it could not be used. Never throws. */

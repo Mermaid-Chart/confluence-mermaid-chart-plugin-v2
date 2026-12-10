@@ -19,6 +19,17 @@ export function savedKey({ installation, pageId, accountId }) {
   return `ai-saved:${installation}:${pageId}:${accountId}`;
 }
 
+/** A draft diagram made by Mermaid AI in the dialog lives this long unless it is kept. */
+export const draftTtlSeconds = 24 * 60 * 60;
+
+/**
+ * Redis key marking a Mermaid Chart diagram as a dialog draft of this user. Only marked
+ * drafts are chatted on, overwritten or deleted by the dialog.
+ */
+export function draftKey({ installation, accountId, documentID }) {
+  return `ai-draft:${installation}:${accountId}:${documentID}`;
+}
+
 export const isPageId = (value) => /^\d+$/.test(String(value ?? ''));
 
 /**

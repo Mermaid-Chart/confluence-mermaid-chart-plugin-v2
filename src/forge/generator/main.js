@@ -1,13 +1,14 @@
 /**
  * "Create Mermaid diagram" dialog (design 05), opened from the menu on text selected in a
- * published page. It drafts a diagram from the selection straight away; a prompt box (with
- * the selection attached as context) regenerates it. "Save for this page" keeps it for the
+ * published page. Mermaid AI drafts a diagram from the selection straight away (as a draft
+ * diagram in the user's Mermaid Chart account); the prompt box (with the selection attached as
+ * context) continues the same Mermaid AI chat. "Save for this page" keeps it for the
  * /mermaid command on this page (design 18–20): Forge apps can't insert at a selection.
  */
 import { h, render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import htm from 'htm';
-import { invoke, router, showFlag, view } from '@forge/bridge';
+import { Modal, router, showFlag, view } from '@forge/bridge';
 import mermaid from 'mermaid';
 import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
 import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
@@ -37,6 +38,22 @@ const OPEN_MESSAGES = {
   'no-project': 'Your Mermaid Chart account has no project to save the diagram in.',
   'limit-reached': 'Your Mermaid Chart plan has reached its diagram limit.',
 };
+
+/** Why Mermaid AI gave no diagram, by the status /forge/ai/generate answered. */
+const GENERATE_MESSAGES = {
+  'signed-out': 'Sign in to Mermaid Chart to draw diagrams with Mermaid AI.',
+  'ai-credits': "You've used all your Mermaid AI credits. Upgrade your Mermaid Chart plan to get more.",
+  'no-diagram': 'Mermaid AI answered without a diagram. Add more detail below and try again.',
+  ...OPEN_MESSAGES,
+};
+
+class GenerateError extends Error {
+  constructor(status, upgradeUrl) {
+    super(GENERATE_MESSAGES[status] ?? 'Mermaid AI could not draw a diagram right now.');
+    this.status = status;
+    this.upgradeUrl = upgradeUrl;
+  }
+}
 
 let renderCount = 0;
 
@@ -79,7 +96,51 @@ const Icon = ({ name, box = 20, cls = '' }) =>
     <img src=${`./design-icons/${name}.svg`} alt="" />
   </span>`;
 
-function App() {
+/**
+ * The menu's inline dialog is sized and placed by Confluence: small, and off screen when the
+ * selection is low on the page. So the menu item opens the dialog in a centred Forge modal
+ * (design 05's size); the inline dialog only launches it, and shows the dialog itself if the
+ * modal can't open.
+ */
+const MODAL_SIZES = [{ width: '660px', height: '620px' }, 'large'];
+
+/** What the dialog needs from the menu click: the selection and the page. */
+const selectionContext = (ctx) => {
+  const source = ctx?.extension?.modal || ctx?.extension || {};
+  return { selectedText: source.selectedText || '', content: source.content || null };
+};
+
+async function openInModal(ctx) {
+  const context = selectionContext(ctx);
+  for (const size of MODAL_SIZES) {
+    try {
+      await new Modal({
+        size,
+        context,
+        // Close only with the dialog's ×, which also deletes an unkept Mermaid AI draft.
+        closeOnEscape: false,
+        closeOnOverlayClick: false,
+        // The modal is closed: close the launcher behind it too.
+        onClose: () => view.close(),
+      }).open();
+      return true;
+    } catch (e) {
+      console.error({ err: e.message, size }, 'opening the dialog in a modal failed');
+    }
+  }
+  return false;
+}
+
+function Launcher() {
+  return html`
+    <div class="gen-launcher">
+      <img src="./spinner.svg" alt="" class="gen-spinner" />
+      <span>Opening Mermaid diagram…</span>
+    </div>
+  `;
+}
+
+function App({ initialContext, inModal }) {
   const [context, setContext] = useState(null);
   const [selection, setSelection] = useState('');
   const [attached, setAttached] = useState(true);
@@ -91,12 +152,19 @@ function App() {
   const [showCode, setShowCode] = useState(false);
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState({ text: '', error: false });
-  const [documentID, setDocumentID] = useState('');
+  // The Mermaid Chart diagram Mermaid AI works on, and its chat thread.
+  const documentRef = useRef('');
+  const threadRef = useRef('');
+  // True once the diagram is saved for the page or opened in the editor: Close keeps it.
+  const keptRef = useRef(false);
+  // 'signin' or 'credits' when the failure needs the user to act in Mermaid Chart.
+  const [blocked, setBlocked] = useState({ reason: '', upgradeUrl: '' });
+  const lastRequestRef = useRef(null);
   const renderTimer = useRef();
   const promptRef = useRef();
 
   const words = countWords(selection);
-  const pageId = context?.extension?.content?.id;
+  const pageId = context?.content?.id;
 
   const draw = async (code, title) => {
     const result = await renderMermaid(code);
@@ -104,27 +172,49 @@ function App() {
     return result;
   };
 
-  /** Asks the AI for a diagram; `current` set means "update this one with the prompt". */
+  const rememberDocument = (id) => {
+    if (id) {
+      documentRef.current = id;
+    }
+  };
+
+  /** Asks Mermaid AI for a diagram; `current` set means "update this one with the prompt". */
   const generate = async ({ text, request, current }) => {
+    lastRequestRef.current = { text, request, current };
     setPhase('generating');
     setFailure('');
+    setBlocked({ reason: '', upgradeUrl: '' });
     setNote({ text: '', error: false });
     try {
-      const payload = { text, prompt: request, current };
-      let reply = await invoke('generateDiagram', payload);
-      if (reply?.error) {
-        throw new Error(reply.error);
+      const reply = await remoteInvoke('/forge/ai/generate', {
+        method: 'POST',
+        body: {
+          text,
+          prompt: request,
+          current,
+          documentID: documentRef.current,
+          threadID: threadRef.current,
+        },
+      });
+      rememberDocument(reply?.documentID);
+      if (reply?.threadID) {
+        threadRef.current = reply.threadID;
       }
-      let result = await draw(reply.code, reply.title);
-      // One automatic repair when Mermaid can't parse the reply.
+      if (reply?.status !== 'ok') {
+        throw new GenerateError(reply?.status, reply?.upgradeUrl);
+      }
+      let { code, title } = reply;
+      let result = await draw(code, title);
+      // One automatic repair by Mermaid AI when Mermaid can't parse the reply.
       if (result.error) {
-        const repaired = await invoke('generateDiagram', {
-          ...payload,
-          previous: { code: reply.code, error: result.error },
-        });
-        if (repaired?.code) {
-          reply = { ...repaired, title: repaired.title || reply.title };
-          result = await draw(reply.code, reply.title);
+        const repaired = await remoteInvoke('/forge/ai/repair', {
+          method: 'POST',
+          body: { code, error: result.error, documentID: documentRef.current },
+        }).catch(() => null);
+        if (repaired?.status === 'ok') {
+          code = repaired.code;
+          title = repaired.title || title;
+          result = await draw(code, title);
         }
       }
       if (result.error) {
@@ -132,22 +222,52 @@ function App() {
         setShowCode(true);
         throw new Error('The diagram has a syntax error. Fix it under Show code, or try again.');
       }
-      setDocumentID('');
       setPhase('ready');
       return true;
     } catch (e) {
+      if (e.status === 'signed-out') {
+        setBlocked({ reason: 'signin', upgradeUrl: '' });
+      } else if (e.status === 'ai-credits') {
+        setBlocked({ reason: 'credits', upgradeUrl: e.upgradeUrl || '' });
+      }
       setFailure(e.message || 'Generation failed.');
       setPhase('failed');
       return false;
     }
   };
 
+  /** Sign in to Mermaid Chart in a new tab, then repeat the request that needed it. */
+  const signInAndRetry = async () => {
+    setNote({ text: 'Finish signing in to Mermaid Chart in the new tab…', error: false });
+    try {
+      await signIn();
+      setNote({ text: '', error: false });
+      const last = lastRequestRef.current;
+      if (last) {
+        generate(last);
+      }
+    } catch (e) {
+      setNote({ text: e.message || 'Sign-in was not completed.', error: true });
+    }
+  };
+
+  /** Close deletes the Mermaid AI draft unless it was saved for the page or opened. */
+  const close = async () => {
+    const draft = documentRef.current;
+    if (draft && !keptRef.current) {
+      await remoteInvoke('/forge/ai/discard', { method: 'POST', body: { documentID: draft } }).catch((e) =>
+        console.error({ err: e.message }, 'discarding the draft failed'),
+      );
+    }
+    view.close();
+  };
+
   useEffect(() => {
-    view
-      .getContext()
+    Promise.resolve(initialContext)
       .then((ctx) => {
-        setContext(ctx);
-        const text = ctx?.extension?.selectedText || '';
+        const { selectedText, content } = selectionContext(ctx);
+        setContext({ content });
+        const text = selectedText;
         setSelection(text);
         if (text.trim()) {
           generate({ text, request: '' });
@@ -190,7 +310,6 @@ function App() {
       const result = await draw(next, diagram.title);
       setPhase(result.error ? 'failed' : 'ready');
       setFailure(result.error ? 'The diagram has a syntax error.' : '');
-      setDocumentID('');
     }, 400);
   };
 
@@ -200,14 +319,20 @@ function App() {
     code: diagram.code,
     title: diagram.title,
     previewSvg: diagram.svg,
-    ...(documentID ? { documentID } : {}),
+    ...(documentRef.current ? { documentID: documentRef.current } : {}),
   });
 
-  const saveForPage = async () => {
+  const saveForPage = async (afterSignIn = false) => {
     setBusy('saving');
     setNote({ text: '', error: false });
     try {
-      await remoteInvoke('/forge/ai/saved', { method: 'POST', body: body() });
+      const saved = await remoteInvoke('/forge/ai/saved', { method: 'POST', body: body() });
+      if (saved?.status === 'signed-out' && !afterSignIn) {
+        setNote({ text: 'Finish signing in to Mermaid Chart in the new tab…', error: false });
+        await signIn();
+        return saveForPage(true);
+      }
+      keptRef.current = true;
       showFlag({
         id: `mermaid-saved-${Date.now()}`,
         title: 'Saved for this page. Type /mermaid to add it.',
@@ -240,7 +365,8 @@ function App() {
         setNote({ text: OPEN_MESSAGES[result.status] ?? "Couldn't open the diagram in the editor.", error: true });
         return;
       }
-      setDocumentID(result.documentID);
+      keptRef.current = true;
+      rememberDocument(result.documentID);
       router.open(result.editUrl);
       setNote({ text: 'Opened in Mermaid Chart and saved for this page. Type /mermaid to add it with your edits.', error: false });
     } catch (e) {
@@ -258,13 +384,13 @@ function App() {
   const generating = phase === 'generating';
 
   return html`
-    <div class="gen">
+    <div class=${inModal ? 'gen gen-in-modal' : 'gen'}>
       <header class="gen-header">
         <img class="gen-logo" src="./design-icons/mermaid-logo.svg" alt="" />
         <h1 class="gen-title">Diagram from your selection</h1>
         <span class="gen-badge">Preview · Only visible to you</span>
         <span class="gen-spacer" />
-        <button type="button" class="gen-icon-button gen-close" aria-label="Close" onClick=${() => view.close()}>
+        <button type="button" class="gen-icon-button gen-close" aria-label="Close" onClick=${close}>
           <${Icon} name="close-fill-header" cls="gen-ic-close" />
         </button>
       </header>
@@ -297,9 +423,16 @@ function App() {
           html`<div class="gen-failed" role="alert">
             <span class="gen-failed-pill"><span class="gen-dot" />Generation failed</span>
             <span class="gen-failed-text">${failure}</span>
-            ${((attached && words > 0) || prompt.trim()) &&
-            html`<button type="button" class="gen-soft" onClick=${send}>Try again</button>`}
-            <button type="button" class="gen-soft" onClick=${describeMyself}>Describe the steps myself</button>
+            ${blocked.reason === 'signin' &&
+            html`<button type="button" class="gen-soft" onClick=${signInAndRetry}>Sign in to Mermaid Chart</button>`}
+            ${blocked.reason === 'credits' &&
+            blocked.upgradeUrl &&
+            html`<button type="button" class="gen-soft" onClick=${() => router.open(blocked.upgradeUrl)}>Upgrade plan</button>`}
+            ${!blocked.reason &&
+            ((attached && words > 0) || prompt.trim()) &&
+            html`<button type="button" class="gen-soft" onClick=${() => (lastRequestRef.current ? generate(lastRequestRef.current) : send())}>Try again</button>`}
+            ${!blocked.reason &&
+            html`<button type="button" class="gen-soft" onClick=${describeMyself}>Describe the steps myself</button>`}
           </div>`}
         </div>
 
@@ -368,7 +501,7 @@ function App() {
 
       <footer class="gen-footer">
         <div class="gen-actions">
-          <button type="button" class="gen-btn gen-primary" disabled=${!savable} onClick=${saveForPage}>
+          <button type="button" class="gen-btn gen-primary" disabled=${!savable} onClick=${() => saveForPage()}>
             <span>${busy === 'saving' ? 'Saving…' : 'Save for this page'}</span>
           </button>
           <button type="button" class="gen-btn gen-secondary" disabled=${!diagram.code || !!busy} onClick=${copyCode}>
@@ -386,4 +519,20 @@ function App() {
   `;
 }
 
-render(html`<${App} />`, document.getElementById('generator-content'));
+const root = document.getElementById('generator-content');
+view
+  .getContext()
+  .then(async (ctx) => {
+    if (ctx?.extension?.modal) {
+      render(html`<${App} initialContext=${ctx} inModal=${true} />`, root);
+      return;
+    }
+    render(html`<${Launcher} />`, root);
+    if (!(await openInModal(ctx))) {
+      render(html`<${App} initialContext=${ctx} inModal=${false} />`, root);
+    }
+  })
+  .catch((e) => {
+    console.error({ err: e.message }, 'reading the menu context failed');
+    render(html`<${App} initialContext=${Promise.reject(e)} inModal=${false} />`, root);
+  });

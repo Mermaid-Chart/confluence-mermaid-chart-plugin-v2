@@ -1,4 +1,6 @@
 import {
+  draftKey,
+  draftTtlSeconds,
   isPageId,
   prepareSavedDiagram,
   savedEntryFromBody,
@@ -10,7 +12,13 @@ import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagr
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
 import { fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
-import { createMermaidChartDiagram, mermaidChartEditUrl } from '../utils/mermaidChartDiagrams.js';
+import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../utils/mermaidAi.js';
+import {
+  createMermaidChartDiagram,
+  deleteMermaidChartDiagram,
+  mermaidChartEditUrl,
+  setMermaidChartDiagramCode,
+} from '../utils/mermaidChartDiagrams.js';
 
 const MC_BASE_URL = process.env.MC_BASE_URL || 'https://test.mermaidchart.com';
 
@@ -153,12 +161,124 @@ export default function forgeRoutes(app, mermaidAPI) {
   // AI diagrams from selected page text. The dialog saves the diagram for the page instead of
   // inserting it (Forge apps can't insert at a selection); /mermaid on that page then offers it.
   const store = mermaidAPI.store;
+  const installationOf = (req) =>
+    req.forge.payload?.app?.installationId || req.forge.payload?.context?.cloudId || 'site';
   const keyFor = (req, pageId) =>
-    savedKey({
-      installation: req.forge.payload?.app?.installationId || req.forge.payload?.context?.cloudId || 'site',
-      pageId,
-      accountId: req.forge.accountId,
+    savedKey({ installation: installationOf(req), pageId, accountId: req.forge.accountId });
+  const draftKeyFor = (req, documentID) =>
+    draftKey({ installation: installationOf(req), accountId: req.forge.accountId, documentID });
+  /** True when `documentID` is a draft the dialog made for this user and nobody kept yet. */
+  const isDraft = async (req, documentID) =>
+    isDocumentID(documentID) && Boolean(await store.get(draftKeyFor(req, documentID)));
+  const userMcToken = (req) => {
+    const { accountId, apiBaseUrl, userToken } = req.forge;
+    return fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+  };
+
+  /**
+   * A kept draft gets the dialog's code (it may have been edited under Show code) and stops
+   * being a draft. Once the editor has opened it, it is no longer a draft, so the editor's
+   * changes are never overwritten from the dialog.
+   */
+  const keepDraft = async (req, token, entry) => {
+    if (!entry.documentID || !(await isDraft(req, entry.documentID))) {
+      return { status: 'kept' };
+    }
+    const set = await setMermaidChartDiagramCode({
+      baseURL: MC_BASE_URL,
+      token,
+      documentID: entry.documentID,
+      code: entry.code,
+      title: entry.title,
     });
+    if (set.status === 'saved') {
+      await store.del(draftKeyFor(req, entry.documentID));
+    }
+    return set;
+  };
+
+  // Mermaid AI writes the diagram. Body: { text, prompt, current?, documentID?, threadID? };
+  // documentID and threadID come from the previous reply, so follow-ups continue its chat.
+  app.post('/forge/ai/generate', requireForgeInvocation, async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text : '';
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
+      if (!text.trim() && !prompt.trim()) {
+        return res.status(400).json({ error: 'Missing text or prompt' });
+      }
+      const token = await userMcToken(req);
+      if (!token) {
+        return res.json({ status: 'signed-out' });
+      }
+      const documentID = String(req.body?.documentID ?? '');
+      const result = await generateWithMermaidAi({
+        baseURL: MC_BASE_URL,
+        token,
+        text,
+        prompt,
+        current: typeof req.body?.current === 'string' ? req.body.current : '',
+        // Only the user's own dialog drafts are chatted on; anything else starts a new draft.
+        documentID: (await isDraft(req, documentID)) ? documentID : '',
+        threadID: typeof req.body?.threadID === 'string' ? req.body.threadID : '',
+      });
+      if (result.created) {
+        await store.set(draftKeyFor(req, result.documentID), 1, undefined, { ex: draftTtlSeconds });
+      }
+      const { created, ...reply } = result;
+      if (reply.status === 'ai-credits') {
+        reply.upgradeUrl = `${MC_BASE_URL}/pricing`;
+      }
+      return res.json(reply);
+    } catch (e) {
+      console.error({ err: e.message }, 'ai generate failed');
+      return res.status(500).json({ error: 'ai generate failed', details: e.message });
+    }
+  });
+
+  // Mermaid AI fixes code Mermaid could not parse. Body: { code, error, documentID? }.
+  app.post('/forge/ai/repair', requireForgeInvocation, async (req, res) => {
+    try {
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      if (!code.trim()) {
+        return res.status(400).json({ error: 'Missing code' });
+      }
+      const token = await userMcToken(req);
+      if (!token) {
+        return res.json({ status: 'signed-out' });
+      }
+      return res.json(
+        await repairWithMermaidAi({
+          baseURL: MC_BASE_URL,
+          token,
+          code,
+          error: req.body?.error,
+          documentID: req.body?.documentID,
+        }),
+      );
+    } catch (e) {
+      console.error({ err: e.message }, 'ai repair failed');
+      return res.status(500).json({ error: 'ai repair failed', details: e.message });
+    }
+  });
+
+  // The dialog was closed without keeping its diagram: delete the draft. Body: { documentID }.
+  app.post('/forge/ai/discard', requireForgeInvocation, async (req, res) => {
+    try {
+      const documentID = String(req.body?.documentID ?? '');
+      if (!(await isDraft(req, documentID))) {
+        return res.json({ status: 'kept' });
+      }
+      const token = await userMcToken(req);
+      if (token) {
+        await deleteMermaidChartDiagram({ baseURL: MC_BASE_URL, token, documentID });
+      }
+      await store.del(draftKeyFor(req, documentID));
+      return res.json({ status: 'discarded' });
+    } catch (e) {
+      console.error({ err: e.message }, 'ai discard failed');
+      return res.status(500).json({ error: 'ai discard failed', details: e.message });
+    }
+  });
 
   // Save for this page. Body: { pageId, code, title, previewSvg?, documentID? }.
   app.post('/forge/ai/saved', requireForgeInvocation, async (req, res) => {
@@ -167,6 +287,17 @@ export default function forgeRoutes(app, mermaidAPI) {
       const entry = savedEntryFromBody(req.body);
       if (!isPageId(pageId) || !entry) {
         return res.status(400).json({ error: 'Missing page or diagram' });
+      }
+      if (entry.documentID && (await isDraft(req, entry.documentID))) {
+        const token = await userMcToken(req);
+        const kept = token ? await keepDraft(req, token, entry) : { status: 'signed-out' };
+        if (kept.status === 'signed-out') {
+          return res.json({ status: 'signed-out' });
+        }
+        if (kept.status !== 'saved') {
+          // The draft can't take the code: save the code alone; /mermaid creates a diagram from it.
+          delete entry.documentID;
+        }
       }
       await store.set(keyFor(req, pageId), entry, undefined, { ex: savedTtlSeconds });
       return res.json({ status: 'saved' });
@@ -222,22 +353,53 @@ export default function forgeRoutes(app, mermaidAPI) {
   // made in the editor are what /mermaid inserts later. Body: { pageId, code, title, previewSvg? }.
   app.post('/forge/ai/open-in-editor', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
       const pageId = String(req.body?.pageId ?? '');
       const entry = savedEntryFromBody(req.body);
       if (!isPageId(pageId) || !entry) {
         return res.status(400).json({ error: 'Missing page or diagram' });
       }
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await userMcToken(req);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
-      const created = await createMermaidChartDiagram({
-        baseURL: MC_BASE_URL,
-        token,
-        code: entry.code,
-        title: entry.title,
-      });
+      // The Mermaid AI draft becomes the diagram; without one (or if it can't take the code),
+      // a new diagram is created from the code.
+      let created = null;
+      if (entry.documentID && (await isDraft(req, entry.documentID))) {
+        const kept = await keepDraft(req, token, entry);
+        if (kept.status === 'saved') {
+          created = {
+            status: 'created',
+            documentID: entry.documentID,
+            projectID: kept.document.projectID,
+            major: kept.document.major ?? 0,
+            minor: kept.document.minor ?? 1,
+          };
+        }
+      } else if (entry.documentID) {
+        // Opened before: open the same diagram again, with the edits made there since.
+        const reopened = await fetch(`${MC_BASE_URL}/rest-api/documents/${encodeURIComponent(entry.documentID)}`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        });
+        if (reopened.ok) {
+          const document = await reopened.json();
+          created = {
+            status: 'created',
+            documentID: entry.documentID,
+            projectID: document.projectID,
+            major: document.major ?? 0,
+            minor: document.minor ?? 1,
+          };
+        }
+      }
+      if (!created) {
+        created = await createMermaidChartDiagram({
+          baseURL: MC_BASE_URL,
+          token,
+          code: entry.code,
+          title: entry.title,
+        });
+      }
       if (created.status !== 'created') {
         return res.json({ status: created.status });
       }

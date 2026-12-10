@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDiagramMessages, diagramTypeLabel, maxSourceChars, parseDiagramReply } from './aiPrompt.js';
+import { buildChatMessage, diagramTypeLabel, maxSourceChars, parseDiagramReply } from './aiPrompt.js';
 
 test('parseDiagramReply takes the title line out of the source', () => {
   const reply = '%% title: Release approval flow\nflowchart LR\n  A --> B\n';
@@ -32,49 +32,35 @@ test('parseDiagramReply copes with an empty reply', () => {
   assert.deepEqual(parseDiagramReply(undefined), { code: '', title: '' });
 });
 
-test('buildDiagramMessages wraps the selection and adds the user prompt', () => {
-  const messages = buildDiagramMessages({ text: 'Login then checkout', prompt: 'left to right' });
-  assert.equal(messages.length, 2);
-  assert.equal(messages[0].role, 'system');
-  assert.match(messages[1].content, /User request: left to right/);
-  assert.match(messages[1].content, /<text>\nLogin then checkout\n<\/text>/);
+test('parseDiagramReply treats prose without a diagram as no diagram', () => {
+  assert.deepEqual(parseDiagramReply('Sorry, I need more detail to draw this.'), { code: '', title: '' });
 });
 
-test('buildDiagramMessages works from a prompt alone', () => {
-  const messages = buildDiagramMessages({ text: '', prompt: 'CI pipeline with three stages' });
-  assert.match(messages[1].content, /request below/);
-  assert.doesNotMatch(messages[1].content, /<text>/);
+test('buildChatMessage wraps the selection and adds the user prompt', () => {
+  const message = buildChatMessage({ text: 'Login then checkout', prompt: 'left to right' });
+  assert.match(message, /^Draw a Mermaid diagram of the Confluence page text below\. left to right/);
+  assert.match(message, /<text>\nLogin then checkout\n<\/text>/);
+  assert.match(message, /%% title:/);
 });
 
-test('buildDiagramMessages cuts long selections', () => {
-  const messages = buildDiagramMessages({ text: 'a'.repeat(maxSourceChars + 500) });
-  assert.ok(messages[1].content.length < maxSourceChars + 200);
+test('buildChatMessage works from a prompt alone', () => {
+  const message = buildChatMessage({ text: '', prompt: 'a login sequence' });
+  assert.match(message, /^Draw a Mermaid diagram: a login sequence/);
+  assert.doesNotMatch(message, /<text>\n/);
 });
 
-test('buildDiagramMessages asks to update the current diagram', () => {
-  const messages = buildDiagramMessages({
-    text: 'x',
-    prompt: 'show who signs off',
-    current: 'flowchart TD\n A --> B',
-  });
-  assert.equal(messages.length, 4);
-  assert.doesNotMatch(messages[1].content, /User request/);
-  assert.equal(messages[2].role, 'assistant');
-  assert.match(messages[3].content, /Update the diagram: show who signs off/);
+test('buildChatMessage asks for an update without resending the selection', () => {
+  const message = buildChatMessage({ text: 'Login then checkout', prompt: 'add a payment step', updating: true });
+  assert.match(message, /^Update the current diagram: add a payment step\./);
+  assert.doesNotMatch(message, /<text>\n/);
 });
 
-test('buildDiagramMessages asks for a repair after a parse error', () => {
-  const messages = buildDiagramMessages({
-    text: 'x',
-    previous: { code: 'flowchart TD\n A -->', error: 'Parse error on line 2' },
-  });
-  assert.equal(messages.length, 4);
-  assert.match(messages[3].content, /Parse error on line 2/);
+test('buildChatMessage cuts very long selections', () => {
+  const message = buildChatMessage({ text: 'x'.repeat(maxSourceChars + 500) });
+  assert.ok(message.length < maxSourceChars + 2000);
 });
 
-test('diagramTypeLabel names the diagram type and skips comments', () => {
-  assert.equal(diagramTypeLabel('%% x\nflowchart LR\n A-->B'), 'Flowchart');
+test('diagramTypeLabel names common types', () => {
+  assert.equal(diagramTypeLabel('%% title: x\nflowchart LR\nA-->B'), 'Flowchart');
   assert.equal(diagramTypeLabel('sequenceDiagram'), 'Sequence diagram');
-  assert.equal(diagramTypeLabel('stateDiagram-v2'), 'State diagram');
-  assert.equal(diagramTypeLabel('nonsense'), '');
 });

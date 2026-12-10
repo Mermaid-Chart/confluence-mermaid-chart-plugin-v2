@@ -8,16 +8,20 @@
 }
 
 html,
-body {
+body,
+#generator-content {
+  height: 100%;
   margin: 0;
   background: transparent;
 }
 
+/* Fills the dialog (viewportSize: large in manifest.yml); the preview takes the spare height. */
 .gen {
   display: flex;
   flex-direction: column;
-  width: 660px;
-  max-width: 100%;
+  width: 100%;
+  height: 100%;
+  min-height: 589px;
   overflow: hidden;
   border: 1px solid #f2f3f7;
   border-radius: 12px;
@@ -122,15 +126,20 @@ body {
 /* Preview, caption and composer */
 .gen-body {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 12px;
+  min-height: 0;
   padding: 0 16px 16px;
 }
 
 .gen-stage {
   display: grid;
+  flex: 1;
   grid-template-columns: 1fr;
+  grid-template-rows: minmax(250px, 1fr);
   gap: 8px;
+  min-height: 250px;
 }
 .gen-stage-split {
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -140,7 +149,7 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 250px;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid #f2f3f7;
   border-radius: 8px;
@@ -265,7 +274,7 @@ body {
 
 .gen .gen-code {
   width: 100%;
-  height: 250px;
+  height: 100%;
   margin: 0;
   padding: 10px;
   border: 1px solid #f2f3f7;
@@ -434,4 +443,30 @@ body {
 }
 .gen .gen-note-error {
   color: #c9372c;
+}
+
+/* In the centred modal the modal is the card: no second border or corner. */
+.gen.gen-in-modal {
+  border: none;
+  border-radius: 0;
+}
+
+/* The menu's small inline dialog while it opens the modal. */
+.gen-launcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 12px;
+  color: #57546c;
+  white-space: nowrap;
+}
+.gen-launcher * {
+  color: inherit;
+  font-size: inherit;
+}
+.gen-launcher .gen-spinner {
+  width: 20px;
+  height: 20px;
 }

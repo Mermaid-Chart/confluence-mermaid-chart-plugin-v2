@@ -61,12 +61,8 @@ modules:
         function: resolver
       title: Create Mermaid diagram
       description: Draft a Mermaid diagram from the selected text with AI
-      # No viewportSize: the inline dialog sizes itself to the 660px design (05).
-  llm:
-    # Forge LLMs (Atlassian-hosted Claude) writes the diagram; usage is billed to the app.
-    - key: mermaid-llm
-      model:
-        - claude
+      # No viewportSize: the inline dialog only launches the dialog in a centred modal
+      # (src/forge/generator/main.js), so it stays small.
   function:
     - key: resolver
       handler: index.handler
