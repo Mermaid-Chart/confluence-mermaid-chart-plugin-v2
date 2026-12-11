@@ -36,3 +36,27 @@
     text-decoration: underline;
     cursor: pointer;
 }
+/* What the last sync found, as a dot on the button (sync.js BUTTON_STATES has the words). */
+.mc-bar .mc-sync {
+    position: relative;
+}
+.mc-bar .mc-sync[data-state='ok']::after,
+.mc-bar .mc-sync[data-state='stale']::after,
+.mc-bar .mc-sync[data-state='unsaved']::after,
+.mc-bar .mc-sync[data-state='error']::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #22a06b;
+}
+.mc-bar .mc-sync[data-state='stale']::after,
+.mc-bar .mc-sync[data-state='unsaved']::after {
+    background: #e2b203;
+}
+.mc-bar .mc-sync[data-state='error']::after {
+    background: #c9372c;
+}

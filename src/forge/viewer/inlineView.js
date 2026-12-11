@@ -2,7 +2,7 @@
  * The diagram on the page with its own zoom, pan and tools, so a reader doesn't need the pop-up:
  *
  *   ┌───────────────────────────────────────────────────────────────────────────────────┐
- *   │ [Theme] [⬇]        [−] 100% [+] │ ⤢ Fullscreen │ Last updated 2 min ago [⟳] [Share] [Edit] │
+ *   │ [Theme] [⬇]     [−] 100% [+] │ ⤢ Fullscreen │ Last updated 2 min ago [⟳] [⚙] [Share] [Edit] │
  *   │                                                                                   │
  *   │                   diagram (zooms and pans inside the box)                         │
  *   │                              status messages                                      │
@@ -169,6 +169,7 @@ export function createInlineView({
     const updated = el('time', 'mc-updated');
     updated.hidden = true;
     const syncSlot = el('span', 'mc-bar-group mc-sync-slot');
+    const settingsSlot = el('span', 'mc-bar-group mc-settings-slot');
     const share = createShareControl({ documentID, className: 'mc-bar-btn mc-bar-outline', withLabel: true, toast });
     const edit = openEditor
         ? createEditControl({ className: 'mc-bar-btn mc-bar-primary', toast, text: 'Edit', openEditor })
@@ -178,7 +179,7 @@ export function createInlineView({
     const bar = el('div', 'mc-bar');
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Diagram controls');
-    bar.append(zoomOut, readout, zoomIn, separator(), expandBtn, separator(), updated, syncSlot);
+    bar.append(zoomOut, readout, zoomIn, separator(), expandBtn, separator(), updated, syncSlot, settingsSlot);
     [share, edit].filter(Boolean).forEach((button) => bar.appendChild(button));
 
     const themeBar = el('div', 'mc-bar mc-bar-side');
@@ -307,8 +308,17 @@ export function createInlineView({
 
     return {
         toast,
-        /** Where sync.js puts its button and its message. */
-        slots: { sync: syncSlot, status: statusEl },
+        /** Where sync.js puts its button and its message, and settings.js its button and panel. */
+        slots: { sync: syncSlot, status: statusEl, settings: settingsSlot, panel: box },
+        /** A new Size setting: the diagram is fitted no wider than `width` px. */
+        setMaxFitWidth(width) {
+            if (!zoom) {
+                return;
+            }
+            zoom.setMaxFitWidth(width);
+            updateHeight();
+            zoom.onResize();
+        },
         /**
          * Shows a rendering of the diagram (Mermaid Chart's own, or one in a theme) at the current zoom.
          * @param {{ element: HTMLElement, svg: SVGSVGElement|null, img: HTMLImageElement|null }} diagram
