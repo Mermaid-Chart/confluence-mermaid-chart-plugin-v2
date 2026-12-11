@@ -1,0 +1,232 @@
+/* The diagram's Settings panel (settings.js): slides in from the right inside the diagram's box,
+   over the diagram and its bars, like Confluence's own macro side panel. Always light, also on a
+   dark diagram. */
+.mc-settings {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    box-sizing: border-box;
+    width: min(300px, 100%);
+    padding: 12px 16px 16px;
+    overflow-y: auto;
+    border-left: 1px solid #dcdfe4;
+    background: #ffffff;
+    box-shadow: -4px 0 12px rgba(9, 30, 66, 0.15);
+    color: #172b4d;
+    font-size: 14px;
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s linear 0.2s;
+}
+.mc-settings.is-open {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .mc-settings,
+    .mc-settings.is-open {
+        transition: none;
+    }
+}
+/* Room for the whole panel on a short diagram. */
+#content #image .mc-box.has-settings {
+    min-height: 400px;
+}
+/* !important: the rows below set their own display, which would otherwise win over [hidden]. */
+.mc-settings [hidden] {
+    display: none !important;
+}
+.mc-settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+.mc-settings-head h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+}
+.mc-settings-close {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #172b4d;
+    cursor: pointer;
+}
+.mc-settings-close:hover {
+    background: rgba(9, 30, 66, 0.08);
+}
+.mc-settings label {
+    color: #626f86;
+    font-size: 12px;
+}
+/* Size: a grey rounded field with a chevron drawn in CSS (no image, nothing for the CSP to allow). */
+.mc-settings-select {
+    position: relative;
+    margin-bottom: 10px;
+}
+.mc-settings-select::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid #44546f;
+    border-bottom: 1.5px solid #44546f;
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}
+.mc-settings select,
+.mc-settings input[type='text'] {
+    box-sizing: border-box;
+    width: 100%;
+    color: #172b4d;
+    font: inherit;
+}
+.mc-settings select {
+    height: 36px;
+    padding: 0 32px 0 12px;
+    border: 1px solid #dcdfe4;
+    border-radius: 6px;
+    background: #f7f8f9;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+}
+.mc-settings select:hover {
+    background: #f1f2f4;
+}
+.mc-settings input[type='text'] {
+    height: 32px;
+    margin-bottom: 10px;
+    padding: 0 8px;
+    border: 1px solid #8590a2;
+    border-radius: 3px;
+    background: #ffffff;
+    font-size: 13px;
+}
+/* Auto-sync: an on/off switch (a checkbox with role="switch"), its label on the left. */
+.mc-settings .mc-settings-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: #172b4d;
+    font-size: 14px;
+    cursor: pointer;
+}
+.mc-settings-toggle input {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 18px;
+    margin: 0;
+    border-radius: 9px;
+    background: #8590a2;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.mc-settings-toggle input::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.15s ease;
+}
+.mc-settings-toggle input:checked {
+    background: #1f845a;
+}
+.mc-settings-toggle input:checked::before {
+    transform: translateX(14px);
+}
+@media (prefers-reduced-motion: reduce) {
+    .mc-settings-toggle input,
+    .mc-settings-toggle input::before {
+        transition: none;
+    }
+}
+.mc-settings-hint {
+    margin: 2px 0 0;
+    color: #626f86;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.mc-settings hr {
+    width: 100%;
+    margin: 12px 0;
+    border: 0;
+    border-top: 1px solid #dcdfe4;
+}
+.mc-settings-error {
+    margin: 0;
+    color: #ae2e24;
+    font-size: 12px;
+}
+.mc-settings-edit,
+.mc-settings-cancel,
+.mc-settings-save {
+    height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 3px;
+    background: rgba(9, 30, 66, 0.06);
+    color: #172b4d;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+}
+.mc-settings-edit {
+    align-self: flex-start;
+    border: 1px solid #dcdfe4;
+    border-radius: 6px;
+    background: #ffffff;
+}
+.mc-settings-edit:hover {
+    background: #f7f8f9;
+}
+.mc-settings-cancel:hover {
+    background: rgba(9, 30, 66, 0.12);
+}
+.mc-settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 12px;
+}
+.mc-settings-save {
+    background: #0c66e4;
+    color: #ffffff;
+}
+.mc-settings-save:hover:not(:disabled) {
+    background: #0055cc;
+}
+.mc-settings-save:disabled {
+    opacity: 0.6;
+    cursor: progress;
+}
+.mc-settings button:focus-visible,
+.mc-settings select:focus-visible,
+.mc-settings input:focus-visible {
+    outline: 2px solid #388bff;
+    outline-offset: 1px;
+}

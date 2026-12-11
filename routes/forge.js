@@ -1,9 +1,11 @@
-import { saveDiagramToPage } from '../utils/confluencePage.js';
+import { encodeDiagram, saveDiagramToPage, saveSettingsToPage } from '../utils/confluencePage.js';
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
 import { fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
 
 const MC_BASE_URL = process.env.MC_BASE_URL || 'https://test.mermaidchart.com';
+// The Size choices in the Settings panel (shared/js/constatnts.js IMAGE_SIZES).
+const SETTINGS_SIZES = new Set(['Extra Small', 'Small', 'Medium', 'Large', 'Extra Large']);
 
 /**
  * Forge Remote routes, called from the Custom UI editor through invokeRemote.
@@ -80,8 +82,11 @@ export default function forgeRoutes(app, mermaidAPI) {
     }
   });
 
-  // Sync button on the diagram: fetches the diagram as it is now in Mermaid Chart with the
-  // signed-in user's token and saves it into the published page, so it stays after a reload.
+  // Sync on the diagram (the button, and once on page load with `auto=1`): fetches the diagram as it
+  // is now in Mermaid Chart with the signed-in user's token. `since` is Mermaid Chart's last-saved
+  // time stored on the page: when it still matches, nothing is fetched or saved ('unchanged').
+  // Published page: saves it into the page, so it stays after a reload. Page editor (`draft=1`):
+  // only returns it, and the viewer writes it into the draft.
   app.post('/forge/sync', requireForgeInvocation, async (req, res) => {
     try {
       const { accountId, apiBaseUrl, userToken } = req.forge;
@@ -90,9 +95,18 @@ export default function forgeRoutes(app, mermaidAPI) {
         return res.json({ status: 'signed-out' });
       }
       const documentID = String(req.query.documentID ?? '');
-      const latest = await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID });
+      const since = String(req.query.since ?? '');
+      const latest = await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since });
       if (latest.status !== 'synced') {
         return res.json(latest);
+      }
+      if (req.query.draft === '1') {
+        const diagramCode = encodeDiagram(latest.svg, latest.code);
+        return res.json(
+          diagramCode
+            ? { status: 'synced', code: latest.code, mcUpdatedAt: latest.mcUpdatedAt, diagramCode }
+            : { status: 'too-large' },
+        );
       }
       // The time written into the macro's updatedAt: the page shows it as "Updated …" straight away.
       const updatedAt = Date.now();
@@ -103,13 +117,47 @@ export default function forgeRoutes(app, mermaidAPI) {
         documentID,
         code: latest.code,
         svg: latest.svg,
+        mcUpdatedAt: latest.mcUpdatedAt,
+        auto: req.query.auto === '1',
         now: () => updatedAt,
       });
+      if (saved === 'saved') {
+        return res.json({ ...latest, updatedAt: String(updatedAt) });
+      }
+      // The reader can open the diagram but not edit the page: show the latest without saving it.
+      if (saved === 'no-page-access') {
+        return res.json({ ...latest, unsaved: true });
+      }
       // 'unchanged' lets the button say the diagram is already up to date.
-      return res.json(saved === 'saved' ? { ...latest, updatedAt: String(updatedAt) } : { status: saved });
+      return res.json({ status: saved });
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
       return res.status(500).json({ error: 'sync failed', details: e.message });
+    }
+  });
+
+  // The Settings panel on a published page: saves size, caption and auto-sync into this macro with
+  // the reader's Confluence token (no Mermaid Chart sign-in needed). In the page editor the viewer
+  // writes them into the draft itself.
+  app.post('/forge/settings', requireForgeInvocation, async (req, res) => {
+    try {
+      const { apiBaseUrl, userToken } = req.forge;
+      const { size, caption = '', autoSync } = req.query;
+      if (!SETTINGS_SIZES.has(size) || typeof caption !== 'string' || caption.length > 500 || !['true', 'false'].includes(autoSync)) {
+        return res.status(400).json({ error: 'invalid settings' });
+      }
+      const saved = await saveSettingsToPage({
+        apiBaseUrl,
+        userToken,
+        pageId: String(req.query.pageId ?? ''),
+        localId: String(req.query.localId ?? ''),
+        documentID: String(req.query.documentID ?? ''),
+        settings: { size, caption, autoSync: autoSync === 'true' },
+      });
+      return res.json({ status: saved });
+    } catch (e) {
+      console.error({ err: e.message }, 'saving diagram settings failed');
+      return res.status(500).json({ error: 'saving settings failed', details: e.message });
     }
   });
 

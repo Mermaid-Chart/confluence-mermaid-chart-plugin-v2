@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applyDiagramToAdf } from '../shared/js/macroAdf.js';
-import { saveDiagramToPage } from './confluencePage.js';
+import { applyDiagramToAdf, applySettingsToAdf } from '../shared/js/macroAdf.js';
+import { saveDiagramToPage, saveSettingsToPage } from './confluencePage.js';
 
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const otherID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -88,6 +88,37 @@ describe('applyDiagramToAdf', () => {
   });
 });
 
+describe('applyDiagramToAdf on page load', () => {
+  const latest = { diagramCode: 'new', mcSourceCode: 'flowchart LR', updatedAt: '1', mcUpdatedAt: '2026-12-11T10:00:00.000Z' };
+
+  it('stores Mermaid Chart\'s last-saved time with the diagram', () => {
+    const adf = { type: 'doc', content: [forgeMacro(documentID)] };
+    applyDiagramToAdf(adf, documentID, latest, { auto: true });
+    assert.equal(adf.content[0].attrs.parameters.guestParams.mcUpdatedAt, latest.mcUpdatedAt);
+  });
+
+  it('leaves a diagram whose auto-sync is off, however Confluence stored the setting', () => {
+    const adf = {
+      type: 'doc',
+      content: [forgeMacro(documentID, { autoSync: false }), forgeMacro(documentID, { autoSync: 'false' }), forgeMacro(documentID)],
+    };
+    assert.deepEqual(applyDiagramToAdf(adf, documentID, latest, { auto: true }), { matched: 3, changed: 1 });
+    assert.equal(adf.content[0].attrs.parameters.guestParams.diagramCode, 'old');
+    assert.equal(adf.content[1].attrs.parameters.guestParams.diagramCode, 'old');
+    assert.equal(adf.content[2].attrs.parameters.guestParams.diagramCode, 'new');
+  });
+
+  it('still updates a diagram with auto-sync off when someone presses Sync', () => {
+    const adf = { type: 'doc', content: [forgeMacro(documentID, { autoSync: false })] };
+    assert.deepEqual(applyDiagramToAdf(adf, documentID, latest), { matched: 1, changed: 1 });
+  });
+
+  it('saves a newer Mermaid Chart time even when the drawing is the same', () => {
+    const adf = { type: 'doc', content: [forgeMacro(documentID, { diagramCode: 'new', mcSourceCode: 'flowchart LR' })] };
+    assert.deepEqual(applyDiagramToAdf(adf, documentID, latest, { auto: true }), { matched: 1, changed: 1 });
+  });
+});
+
 describe('saveDiagramToPage', () => {
   it('saves the new diagram as the next page version', async () => {
     const { fetchImpl, puts } = fakeConfluence({ page: pageWith(forgeMacro(documentID)) });
@@ -139,5 +170,54 @@ describe('saveDiagramToPage', () => {
     const { fetchImpl, puts } = fakeConfluence({ page: pageWith(forgeMacro(documentID)) });
     assert.equal(await save(fetchImpl, { pageId: '../spaces' }), 'error');
     assert.equal(puts.length, 0);
+  });
+});
+
+describe('applySettingsToAdf', () => {
+  const settings = { size: 'Large', caption: 'Release flow', autoSync: false };
+  const withLocalId = (macro, localId) => ({ ...macro, attrs: { ...macro.attrs, localId } });
+
+  it('changes only the macro the settings were opened from', () => {
+    const adf = { type: 'doc', content: [withLocalId(forgeMacro(documentID), 'one'), withLocalId(forgeMacro(documentID), 'two')] };
+    assert.deepEqual(applySettingsToAdf(adf, { localId: 'two', documentID }, settings), { matched: 1, changed: 1 });
+    assert.equal(adf.content[0].attrs.parameters.guestParams.caption, undefined);
+    assert.equal(adf.content[1].attrs.parameters.guestParams.caption, 'Release flow');
+    assert.equal(adf.content[1].attrs.parameters.guestParams.autoSync, false);
+    assert.equal(adf.content[1].attrs.parameters.guestParams.diagramCode, 'old');
+  });
+
+  it('finds the macro by the localId in its parameters too', () => {
+    const macro = forgeMacro(documentID);
+    macro.attrs.parameters.localId = 'ctx';
+    assert.deepEqual(applySettingsToAdf({ type: 'doc', content: [macro] }, { localId: 'ctx', documentID }, settings), { matched: 1, changed: 1 });
+  });
+
+  it('falls back to the diagram when no macro has the frame localId', () => {
+    const adf = { type: 'doc', content: [forgeMacro(documentID), forgeMacro(otherID)] };
+    assert.deepEqual(applySettingsToAdf(adf, { localId: 'missing', documentID }, settings), { matched: 1, changed: 1 });
+    assert.equal(adf.content[1].attrs.parameters.guestParams.size, undefined);
+  });
+
+  it('writes macros saved by the Connect app in their { value } shape', () => {
+    const macro = { type: 'extension', attrs: { localId: 'c', parameters: { macroParams: { documentID: { value: documentID } } } } };
+    applySettingsToAdf({ type: 'doc', content: [macro] }, { localId: 'c', documentID }, settings);
+    assert.deepEqual(macro.attrs.parameters.macroParams.size, { value: 'Large' });
+  });
+
+  it('reports nothing changed when the settings are already saved', () => {
+    const adf = { type: 'doc', content: [withLocalId(forgeMacro(documentID, settings), 'one')] };
+    assert.deepEqual(applySettingsToAdf(adf, { localId: 'one', documentID }, settings), { matched: 1, changed: 0 });
+  });
+});
+
+describe('saveSettingsToPage', () => {
+  it('saves the settings as the next page version', async () => {
+    const { fetchImpl, puts } = fakeConfluence({ page: pageWith(forgeMacro(documentID)) });
+    const saved = await saveSettingsToPage({
+      apiBaseUrl, userToken: 'user-token', pageId: '123', localId: 'x', documentID, settings: { caption: 'New' }, fetchImpl,
+    });
+    assert.equal(saved, 'saved');
+    assert.equal(puts[0].body.version.number, 8);
+    assert.match(puts[0].body.body.value, /"caption":"New"/);
   });
 });

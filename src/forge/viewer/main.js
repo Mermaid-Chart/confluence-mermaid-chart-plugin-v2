@@ -6,10 +6,12 @@ import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
 import { createDiagramElement, createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
 import { isKnownTheme } from '../../../shared/js/themes.js';
 import { EDIT_FROM_PAGE_MODE, editorModalConfig } from '../../../shared/js/editorModal.js';
-import { withMacroConfig } from '../../../shared/js/macroAdf.js';
+import { isAutoSyncOff, withMacroConfig } from '../../../shared/js/macroAdf.js';
 import { FULLSCREEN_MODE, THEME_PICKED_EVENT, renderFullscreen } from './fullscreen.js';
 import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
+import { addSettingsControl } from './settings.js';
+import { remoteInvoke } from '../editor/remote.js';
 import { diagramVersion, loadPageTheme, propertiesPath, savePageTheme } from './pageThemes.js';
 import { isDarkTheme, preloadTheming, renderThemed, sourceTitle } from './theme.js';
 import '../../../shared/css/general.css';
@@ -42,7 +44,7 @@ const page = {
     propertiesPath: '',
     // False for an anonymous reader: no Confluence account, so nothing can be saved for them.
     signedIn: false,
-    // Sync is offered (signed in, on a published page, diagram from Mermaid Chart).
+    // Sync is offered (signed in, diagram from Mermaid Chart, on a published page or in the page editor).
     canSync: false,
     // Theme saved for this diagram, '' when the page shows Mermaid Chart's own look.
     savedTheme: '',
@@ -130,26 +132,100 @@ async function openEditor() {
 }
 
 /**
- * Writes the config the editor saved into this macro in the page being edited, as Confluence's
- * macro editor would (getMacroContent / updateMacro work only in edit mode), then shows it.
+ * Writes a new diagram (from the editor, or Sync) into this macro in the page being edited, as
+ * Confluence's macro editor would (getMacroContent / updateMacro work only in edit mode), then shows
+ * it. Settings the editor doesn't send (auto-sync) are kept. `announce`: say so in a toast (Sync
+ * says it in its own message).
+ * @returns {Promise<boolean>} false when it could not be saved
  */
-async function saveToDraft(config) {
+async function saveToDraft(changes, { announce = true } = {}) {
+    const config = { ...page.config, ...changes };
     try {
-        if (!config?.diagramCode) {
+        if (!changes?.diagramCode) {
             throw new Error('The editor sent no diagram');
         }
-        const { data } = await getMacroContent();
-        const node = withMacroConfig(JSON.parse(data), config);
-        if (!(await updateMacro({ data: JSON.stringify(node) }))) {
-            throw new Error('Confluence did not update the macro');
-        }
+        await writeDraft(config);
     } catch (error) {
         console.error({ err: error?.message }, 'Saving the edited diagram into the page failed');
-        page.toast?.show("Couldn't save the diagram into this page. Please try again.", { error: true, ms: 6000 });
-        return;
+        // Sync (announce false) reports the failure in its own message and on its button.
+        if (announce) {
+            page.toast?.show("Couldn't save the diagram into this page. Please try again.", { error: true, ms: 6000 });
+        }
+        return false;
     }
     showSavedConfig(config);
-    page.toast?.show('Diagram updated');
+    if (announce) {
+        page.toast?.show('Diagram updated');
+    }
+    return true;
+}
+
+/** Writes `config` as this macro's whole config in the page being edited (edit mode only). */
+async function writeDraft(config) {
+    const { data } = await getMacroContent();
+    const node = withMacroConfig(JSON.parse(data), config);
+    if (!(await updateMacro({ data: JSON.stringify(node) }))) {
+        throw new Error('Confluence did not update the macro');
+    }
+}
+
+const SETTINGS_PROBLEMS = {
+    'no-page-access': 'You need permission to edit this page to change these settings.',
+    'not-on-page': "This diagram isn't on the published page yet. Publish the page, then try again.",
+};
+
+/**
+ * Saves the Settings panel's size, caption and auto-sync for this diagram: into the draft in the
+ * page editor, into the page otherwise. The diagram and any theme on screen stay as they are.
+ * @returns {Promise<string>} '' when saved, otherwise what to tell the reader
+ */
+async function saveSettings(settings) {
+    try {
+        if (page.isEditing) {
+            await writeDraft({ ...page.config, ...settings });
+        } else {
+            const query = new URLSearchParams({
+                pageId: page.pageId,
+                localId: page.localId,
+                documentID: page.config.documentID ?? '',
+                size: settings.size,
+                caption: settings.caption,
+                autoSync: String(settings.autoSync),
+            });
+            const { status } = await remoteInvoke(`/forge/settings?${query}`, { method: 'POST' });
+            if (status !== 'saved' && status !== 'unchanged') {
+                return SETTINGS_PROBLEMS[status] ?? "Couldn't save the settings. Please try again.";
+            }
+        }
+    } catch (error) {
+        console.error({ err: error?.message }, 'Saving the diagram settings failed');
+        return "Couldn't save the settings. Please try again.";
+    }
+    page.config = { ...page.config, ...settings };
+    document.getElementById('caption').innerText = settings.caption;
+    page.view.setMaxFitWidth(resolveSizeWidth(settings.size));
+    return '';
+}
+
+/**
+ * Shows what Sync brought back from Mermaid Chart. In the page editor it goes into the draft; on a
+ * published page the backend has already saved it into the page (unless `unsaved`: the reader
+ * can't edit the page, so it is only shown).
+ * @returns {Promise<boolean>|undefined} false when it could not be saved into the draft
+ */
+function showSyncResult(result) {
+    if (page.isEditing) {
+        return saveToDraft({
+            diagramCode: result.diagramCode,
+            mcSourceCode: result.code,
+            mcUpdatedAt: result.mcUpdatedAt,
+            updatedAt: String(Date.now()),
+        }, { announce: false });
+    }
+    // updatedAt is what the backend wrote into the page; an older backend doesn't send it.
+    showWebAppDiagram(result.svg, result.code, result.unsaved ? undefined : String(result.updatedAt ?? Date.now()));
+    page.config.mcUpdatedAt = result.mcUpdatedAt;
+    return undefined;
 }
 
 const hasSource = () => typeof page.config.mcSourceCode === 'string' && page.config.mcSourceCode.trim() !== '';
@@ -369,6 +445,7 @@ async function restoreSavedTheme() {
     if (cached) {
         showPageTheme(cached, { hideWhileLoading: true });
     }
+    const version = diagramVersion(page.config);
     let saved = '';
     try {
         saved = await loadPageTheme({
@@ -381,8 +458,8 @@ async function restoreSavedTheme() {
         console.warn({ err: error.message }, 'Reading the saved diagram theme failed');
         return;
     }
-    // A theme picked meanwhile wins.
-    if (page.pickedTheme) {
+    // A theme picked meanwhile wins, and a diagram synced meanwhile has no saved theme.
+    if (page.pickedTheme || diagramVersion(page.config) !== version) {
         return;
     }
     page.savedTheme = saved;
@@ -403,9 +480,9 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
     page.signedIn = Boolean(accountId);
     page.localId = typeof localId === 'string' ? localId : '';
     page.propertiesPath = propertiesPath(extension.content);
-    // Sync updates the published page, so it is not offered while the page is being edited.
     page.pageId = extension.content?.type === 'page' ? String(extension.content.id) : '';
-    page.canSync = Boolean(accountId && page.config.documentID && !page.isEditing && page.pageId);
+    // In the page editor Sync updates the draft; on a published page it saves into the page.
+    page.canSync = Boolean(accountId && page.config.documentID && (page.isEditing || page.pageId));
     if (mountPage()) {
         restoreSavedTheme();
         // Each theme the reader picks in this diagram's full-screen pop-up shows on the page straight
@@ -432,9 +509,27 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
                 status: page.view.slots.status,
                 documentID: page.config.documentID,
                 pageId: page.pageId,
+                draft: page.isEditing,
+                getSince: () => page.config.mcUpdatedAt ?? '',
                 // The web app is the source of truth: Sync brings its diagram back, without any saved theme.
-                render: showWebAppDiagram,
+                render: showSyncResult,
             }).sync;
+            // Once per page load, unless turned off in this diagram's Settings. An unchanged diagram
+            // is left as it is.
+            if (!isAutoSyncOff(page.config.autoSync)) {
+                page.sync({ auto: true });
+            }
+        }
+        // Settings, next to Sync: for the same people as Edit.
+        if (page.isEditing || page.canSync) {
+            addSettingsControl({
+                slot: page.view.slots.settings,
+                host: page.view.slots.panel,
+                getConfig: () => page.config,
+                showAutoSync: Boolean(page.config.documentID),
+                save: saveSettings,
+                openEditor,
+            });
         }
     }
 }
