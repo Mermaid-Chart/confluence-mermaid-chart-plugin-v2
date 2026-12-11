@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyDiagramToAdf } from '../shared/js/macroAdf.js';
-import { saveDiagramToPage } from './confluencePage.js';
+import { editPageAdf, saveDiagramToPage } from './confluencePage.js';
 
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const otherID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -138,6 +138,22 @@ describe('saveDiagramToPage', () => {
   it('rejects a page ID that is not numeric', async () => {
     const { fetchImpl, puts } = fakeConfluence({ page: pageWith(forgeMacro(documentID)) });
     assert.equal(await save(fetchImpl, { pageId: '../spaces' }), 'error');
+    assert.equal(puts.length, 0);
+  });
+});
+
+describe('editPageAdf', () => {
+  it('does not save a page without a title', async () => {
+    const page = { ...pageWith(forgeMacro(documentID)), title: '' };
+    const { fetchImpl, puts } = fakeConfluence({ page });
+    const status = await editPageAdf({
+      apiBaseUrl,
+      userToken: 'u',
+      pageId: '123',
+      edit: () => 'changed',
+      fetchImpl,
+    });
+    assert.equal(status, 'untitled-page');
     assert.equal(puts.length, 0);
   });
 });

@@ -20,6 +20,7 @@ function syncMessage(status) {
         syncing: 'Syncing with Mermaid…',
         updated: 'Diagram updated.',
         'no-page-access': 'You need permission to edit this page to sync this diagram.',
+        'untitled-page': 'Give this page a title and publish it, then sync.',
         'not-on-page': "This diagram isn't on the published page yet. Publish the page, then sync.",
         'too-large': `The latest version is too large to save here. ${EDIT} to save a smaller copy.`,
     };
@@ -36,7 +37,7 @@ function syncOnPage(documentID, pageId) {
  * Opens Mermaid Chart sign-in in a new tab, as the editor does, and resolves once the
  * remote has stored the token. Rejects if sign-in is not finished within 10 minutes.
  */
-async function signIn() {
+export async function signIn() {
     const init = await remoteInvoke('/forge/editor-init');
     if (init.user) {
         return;
