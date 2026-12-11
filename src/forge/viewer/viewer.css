@@ -20,8 +20,8 @@ body {
     flex-direction: column;
     min-height: 1px;
 }
-/* main.js sets the chosen size (e.g. Extra Large = 800px) as width; it is a maximum,
-   so a wide diagram shrinks to the page width instead of overflowing. */
+/* The diagram's box spans the macro (inlineView.js). The chosen size (e.g. Medium = 400px) caps how
+   wide the diagram is drawn when fitted, not the box, so the zoom bar always has the macro's width. */
 #content #image {
     width: 100%;
     max-width: 100%;

@@ -1,47 +1,423 @@
-/* Page view: the Sync and open-full-screen buttons sit in a row above the diagram
-   (main.js adds .mc-actions), so they never cover it. */
-#content #image > .mc-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-    margin-bottom: 4px;
+/* ---- The diagram on the page (inlineView.js) ----
+   A box the diagram zooms and pans inside. inlineView.js sets its height (the diagram's fitted
+   height, never less than 240px) and --mc-box-height, which the menus use to stay inside it. */
+#content #image .mc-box {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    line-height: normal;
+    container-type: inline-size;
 }
-/* Published page only (main.js adds .mc-clickable when not editing). */
-#content #image > .mc-clickable {
+.mc-viewport {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    outline: none;
+}
+.mc-box.is-interactive .mc-viewport {
+    cursor: grab;
+}
+.mc-box.is-interactive .mc-viewport.is-panning {
+    cursor: grabbing;
+}
+/* Fitted: one finger scrolls the page. Zoomed in: the finger moves the diagram (panZoom.js). */
+.mc-box.is-interactive.is-fitted .mc-viewport {
+    touch-action: pan-x pan-y;
+}
+.mc-box.is-interactive:not(.is-fitted) .mc-viewport {
+    touch-action: none;
+}
+/* Keyboard focus only (Tab): a click or drag focuses the diagram without this ring (panZoom.js). */
+.mc-viewport:focus-visible {
+    box-shadow: inset 0 0 0 2px #388bff;
+}
+.mc-viewport:focus:not(:focus-visible),
+.mc-viewport.is-panning {
+    box-shadow: none;
+}
+.mc-stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    line-height: 0;
+}
+#content #image .mc-stage > .svg-inline > svg,
+#content #image .mc-stage > img {
+    display: block;
+    max-width: none;
+}
+/* A page that opens with a theme saved on it keeps the diagram out of sight until that theme is
+   drawn (main.js adds .is-theming-page), so Mermaid Chart's own look does not flash first. The box
+   keeps its size, so the page does not jump. */
+#content #image.is-theming-page .mc-viewport {
+    visibility: hidden;
+}
+/* general.css sets `color` on every element, which beats the colours a Mermaid theme gives its
+   labels (the <p> inside each label): with a dark theme the text came out dark on dark nodes.
+   Inside the diagram, labels follow the diagram's own styles, as in the full-screen view.
+   Keep this selector weak (one class): it must beat general.css's `*`, and lose to the diagram's
+   own `#<id> .nodeLabel { color }` rules. An #id here would override the theme's colours too. */
+.svg-inline *,
+.svg-inline ::before,
+.svg-inline ::after {
+    color: inherit;
+}
+/* The frame takes the diagram's own background (inlineView.js sets it on <html>, edge to edge, and
+   adds .mc-page-dark when it is dark). This is the fallback for a dark diagram without a colour of
+   its own. The body stays transparent so the colour reaches the frame's edges. */
+html.mc-page-dark {
+    background-color: #1d2125;
+}
+html.mc-page-dark #caption {
+    color: #dfe1e6;
+}
+
+/* The bars over the top of the diagram (inlineView.js): Theme and Download (icons) at the top left;
+   zoom, Fullscreen, "Last updated", Sync, Share and Edit at the top right. Always shown, over the strip the fitted
+   diagram leaves free. They take the diagram's background (.is-dark on the box): see-through white
+   on a light diagram, see-through dark on a dark one, with a soft shadow. */
+.mc-bars {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    z-index: 5;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 6px;
+    pointer-events: none;
+}
+.mc-bar {
+    --bar-fg: #172b4d;
+    --bar-muted: #626f86;
+    --bar-hover: rgba(9, 30, 66, 0.08);
+    --bar-line: rgba(9, 30, 66, 0.14);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    height: 36px;
+    padding: 0 4px;
+    border: 1px solid var(--bar-line);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 2px 8px rgba(9, 30, 66, 0.16), 0 0 1px rgba(9, 30, 66, 0.2);
+    color: var(--bar-fg);
+    font-size: 13px;
+    pointer-events: auto;
+}
+.mc-box.is-dark .mc-bar {
+    --bar-fg: #dfe1e6;
+    --bar-muted: #9fadbc;
+    --bar-hover: rgba(255, 255, 255, 0.1);
+    --bar-line: rgba(255, 255, 255, 0.14);
+    background: rgba(29, 33, 37, 0.72);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.mc-bar-side {
+    flex: none;
+}
+/* The bars never wrap onto the diagram: when space runs short the main bar gives way, and only its
+   "Last updated" text shrinks (with "…"). It has no menus, so clipping it is safe. */
+.mc-bar:not(.mc-bar-side) {
+    flex: 0 1 auto;
+    margin-left: auto;
+    overflow: hidden;
+}
+.mc-bar-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bar-fg);
+    font: inherit;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    line-height: 1;
+}
+.mc-bar-btn:hover:not(:disabled),
+.mc-bar-btn[aria-expanded='true'] {
+    background: var(--bar-hover);
+}
+.mc-bar-btn:focus-visible,
+.mc-bar-zoom:focus-visible {
+    outline: 2px solid #388bff;
+    outline-offset: -1px;
+}
+.mc-bar-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+/* Share: an outlined button. */
+.mc-bar-btn.mc-bar-outline {
+    margin-left: 4px;
+    padding: 0 10px;
+    border-color: var(--bar-line);
+    background: rgba(255, 255, 255, 0.6);
+}
+.mc-box.is-dark .mc-bar-btn.mc-bar-outline {
+    background: rgba(255, 255, 255, 0.06);
+}
+/* Edit: the filled button at the end. */
+.mc-bar-btn.mc-bar-primary {
+    margin-left: 4px;
+    padding: 0 12px;
+    background: #172b4d;
+    color: #fff;
+}
+.mc-bar-btn.mc-bar-primary:hover:not(:disabled) {
+    background: #09326c;
+}
+.mc-box.is-dark .mc-bar-btn.mc-bar-primary {
+    background: #dfe1e6;
+    color: #1d2125;
+}
+.mc-box.is-dark .mc-bar-btn.mc-bar-primary:hover:not(:disabled) {
+    background: #fff;
+}
+/* The zoom percentage; a click fits the diagram again. */
+.mc-bar-zoom {
+    flex: none;
+    min-width: 44px;
+    height: 28px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bar-fg);
+    font: inherit;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
 }
-#content #image .mc-expand {
+.mc-bar-zoom:hover {
+    background: var(--bar-hover);
+}
+.mc-bar-sep {
+    flex: none;
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--bar-line);
+}
+/* Holds the Sync button (sync.js) when Sync is offered; takes no room otherwise. */
+.mc-bar-group {
+    display: contents;
+}
+.mc-updated {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0 6px 0 4px;
+    overflow: hidden;
+    color: var(--bar-muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.mc-updated[hidden] {
+    display: none;
+}
+/* The menus (Theme, Download) open under their button and scroll inside the box: nothing can be
+   drawn outside the macro's frame. 52px is the bar's height plus a margin. They keep a light look. */
+.mc-bar .mc-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 10;
+    min-width: 150px;
+    max-height: calc(var(--mc-box-height, 240px) - 56px);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 8px 16px -4px rgba(9, 30, 66, 0.25), 0 0 1px rgba(9, 30, 66, 0.31);
+    font-size: 14px;
+}
+.mc-bar .mc-menu .mc-menu-item {
+    color: #172b4d;
+}
+/* Narrow macros keep what matters most. The zoom buttons always stay. First the Fullscreen and
+   Download labels go (icons stay), then "Last updated", then Share's label, then the percentage. */
+@container (max-width: 720px) {
+    .mc-bar-btn:not(.mc-bar-primary):not(.mc-bar-outline) > span {
+        display: none;
+    }
+    .mc-bar-btn:not(.mc-bar-primary):not(.mc-bar-outline) {
+        padding: 0 4px;
+    }
+}
+@container (max-width: 560px) {
+    .mc-updated {
+        display: none;
+    }
+}
+@container (max-width: 440px) {
+    .mc-bar-btn.mc-bar-outline > span {
+        display: none;
+    }
+    .mc-bar-btn.mc-bar-outline {
+        padding: 0 6px;
+    }
+}
+@container (max-width: 360px) {
+    .mc-bar-zoom,
+    .mc-bar .mc-bar-sep {
+        display: none;
+    }
+}
+/* "Hold Ctrl and scroll to zoom": a plain wheel over the diagram scrolls the page instead. */
+.mc-zoom-hint {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.92);
-    color: var(--text-color);
-    box-shadow: 0 1px 2px rgba(9, 30, 66, 0.15);
-    opacity: 0.8;
-    cursor: pointer;
-    line-height: 0;
-    transition: opacity 120ms ease, background-color 120ms ease;
+    padding: 16px;
+    background: rgba(9, 30, 66, 0.45);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+    text-align: center;
+    pointer-events: none;
 }
-#content #image:hover .mc-expand,
-#content #image .mc-expand:focus-visible {
-    opacity: 1;
+.mc-zoom-hint[hidden] {
+    display: none;
 }
-#content #image .mc-expand:hover {
-    background: #f1f2f4;
+/* "Mermaid" with the logo at the bottom left of every diagram (inlineView.js). It floats over the
+   box, outside the zoomed stage, so zoom and pan never move or scale it; clicks and drags go
+   through to the diagram. Same see-through look as the bars, dark on a dark diagram. */
+.mc-badge {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px 0 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.78);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #44546f;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
 }
-#content #image .mc-expand:focus-visible {
-    outline: 2px solid #388bff;
-    outline-offset: 1px;
+.mc-badge svg {
+    flex: none;
+    border-radius: 3px;
+}
+.mc-badge span {
+    color: inherit;
+}
+.mc-box.is-dark .mc-badge {
+    background: rgba(29, 33, 37, 0.72);
+    color: #c7d1db;
 }
 
-/* general.css colours every element; let icon strokes follow the button colour. */
-.mc-expand *,
-.mc-fs-btn * {
+/* Minimap (minimap.js): the whole diagram small at the bottom right, with a frame around the part on
+   screen. On the box, not the zoomed stage, so it never moves or scales. Only while zoomed in: when
+   the diagram fits, it would show what is already there. Hidden on narrow diagrams too. */
+.mc-minimap {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 5;
+    overflow: hidden;
+    border: 1px solid rgba(9, 30, 66, 0.14);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 2px 8px rgba(9, 30, 66, 0.16);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+.mc-minimap img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.mc-minimap-view {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #ff3670;
+    border-radius: 2px;
+    pointer-events: none;
+}
+.mc-box.is-dark .mc-minimap,
+.mc-fs-root.has-dark-canvas .mc-minimap {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(29, 33, 37, 0.9);
+}
+.mc-box.is-fitted .mc-minimap,
+.mc-fs-canvas.is-fitted .mc-minimap {
+    display: none;
+}
+@container (max-width: 420px) {
+    .mc-minimap {
+        display: none;
+    }
+}
+.mc-fs-canvas .mc-minimap {
+    right: 12px;
+    bottom: 12px;
+}
+
+/* Messages ("Link copied", Sync's status, theme and export problems), at the bottom of the box. */
+.mc-status {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+}
+.mc-status-msg {
+    max-width: 100%;
+    margin: 0;
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 1px 3px rgba(9, 30, 66, 0.25);
+    font-size: 13px;
+    line-height: 1.4;
+    text-align: center;
+    pointer-events: auto;
+}
+.mc-status-msg.is-error {
+    color: #ae2e24;
+}
+.mc-status-msg[hidden] {
+    display: none;
+}
+
+/* general.css colours every element; let icon strokes and labels follow the button colour. */
+.mc-bar-btn *,
+.mc-bar-zoom,
+.mc-fs-btn *,
+.mc-menu-item * {
     color: inherit;
 }
 
@@ -126,9 +502,16 @@ html.mc-fs body {
     margin: 0 6px;
     background: var(--border-color);
 }
-.mc-fs-viewport {
+/* The canvas holds the diagram viewport and, floating over its top left, Theme and Export. */
+.mc-fs-canvas {
     position: relative;
     flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+}
+.mc-fs-viewport {
+    position: absolute;
+    inset: 0;
     overflow: hidden;
     cursor: grab;
     touch-action: none;
@@ -144,6 +527,13 @@ html.mc-fs body {
     left: 0;
     line-height: 0;
 }
+/* general.css sets `color` on every element, which would beat the colours a Mermaid theme gives
+   its labels (dark text on a dark theme's dark nodes). Inside the diagram, labels follow the theme. */
+.mc-fs-stage *,
+.mc-fs-stage ::before,
+.mc-fs-stage ::after {
+    color: inherit;
+}
 /* Root diagram only; nested .label-icon SVGs keep their own size. */
 .mc-fs-stage > .svg-inline > svg,
 .mc-fs-stage > img {
@@ -158,4 +548,170 @@ html.mc-fs body {
     transform: translate(-50%, -50%);
     line-height: 1.4;
     pointer-events: none;
+}
+
+.mc-fs-toast.is-error {
+    color: #ae2e24;
+}
+.mc-fs-toast[hidden],
+.mc-menu[hidden] {
+    display: none;
+}
+
+/* Full-screen view: Theme and Export, floating over the diagram; their menus open under the buttons. */
+/* No card of its own: just two icon buttons on the canvas. Their colour follows the canvas (not
+   Confluence's mode), because a dark theme turns the canvas dark even in light mode. */
+.mc-fs-float {
+    --float-fg: #172b4d;
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    color: var(--float-fg);
+}
+.mc-fs-root.has-dark-canvas .mc-fs-float {
+    --float-fg: #dfe1e6;
+}
+.mc-fs-float .mc-fs-btn {
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    color: var(--float-fg);
+}
+.mc-fs-float .mc-fs-btn svg {
+    width: 20px;
+    height: 20px;
+}
+.mc-fs-float .mc-fs-btn:hover,
+.mc-fs-float .mc-fs-btn[aria-expanded='true'] {
+    background: rgba(128, 128, 128, 0.22);
+}
+.mc-fs-float .mc-fs-sep {
+    height: 22px;
+    margin: 0 2px;
+    background: var(--float-fg);
+    opacity: 0.3;
+}
+.mc-menu-wrap {
+    position: relative;
+    display: inline-flex;
+}
+.mc-fs-float .mc-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 10;
+    min-width: 170px;
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 8px 16px -4px rgba(9, 30, 66, 0.25), 0 0 1px rgba(9, 30, 66, 0.31);
+}
+.mc-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-color);
+    text-align: left;
+    font-weight: 500;
+    cursor: pointer;
+}
+.mc-menu-item:hover:not(:disabled),
+.mc-menu-item:focus-visible {
+    background: #091e420f;
+    outline: none;
+}
+.mc-menu-item:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+.mc-menu-check {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    visibility: hidden;
+}
+.mc-menu-item[aria-checked='true'] .mc-menu-check {
+    visibility: visible;
+}
+.mc-menu-wrap.is-busy .mc-fs-btn {
+    cursor: progress;
+    opacity: 0.6;
+}
+.mc-fs-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    padding: 8px 14px;
+    border-radius: 4px;
+    background: #172b4d;
+    color: #fff;
+    box-shadow: 0 4px 8px rgba(9, 30, 66, 0.3);
+    pointer-events: none;
+}
+.mc-fs-toast.is-error {
+    background: #ae2e24;
+    color: #fff;
+}
+.mc-fs-toast {
+    /* general.css colours every element with the text colour. */
+    --text-color: #fff;
+}
+
+/* The viewport behind the diagram follows the chosen theme; the toolbar follows Confluence's colour mode. */
+.mc-fs-viewport {
+    background: #fff;
+}
+.mc-fs-root.has-dark-canvas .mc-fs-viewport {
+    background: #1d2125;
+}
+.mc-fs-stage {
+    transition: opacity 120ms ease;
+}
+.mc-fs-root.is-theming .mc-fs-stage {
+    opacity: 0.45;
+}
+.mc-fs-root.is-loading-theme .mc-fs-stage {
+    visibility: hidden;
+}
+.mc-fs-root.is-dark {
+    --text-color: #b6c2cf;
+    --input-text-color: #b6c2cf;
+    --label-color: #9fadbc;
+    --border-color: #a6c5e229;
+    background: #1d2125;
+}
+.mc-fs-root.is-dark .mc-fs-toolbar {
+    background: #22272b;
+}
+.mc-fs-root.is-dark .mc-fs-btn:hover {
+    background: #a1bdd914;
+}
+.mc-fs-root.is-dark .mc-fs-btn:active {
+    background: #a6c5e229;
+}
+.mc-fs-root.is-dark .mc-fs-float .mc-menu {
+    background: #282e33;
+}
+.mc-fs-root.is-dark .mc-menu-item:hover:not(:disabled),
+.mc-fs-root.is-dark .mc-menu-item:focus-visible {
+    background: #a1bdd914;
+}
+@media (prefers-reduced-motion: reduce) {
+    .mc-fs-stage {
+        transition: none;
+    }
 }
