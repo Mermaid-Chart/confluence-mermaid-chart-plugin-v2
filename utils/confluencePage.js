@@ -1,8 +1,11 @@
 /**
- * Saves into the Confluence page that shows the diagram (a synced diagram, or its settings), using
- * the signed-in user's app token, so the page keeps it after a reload.
+ * Saves into the Confluence page that shows the diagram (a synced diagram, or its settings), so the
+ * page keeps it after a reload. The backend calls it with the signed-in user's app token; the
+ * viewer calls it with @forge/bridge's requestConfluence as `fetchImpl` (relative URLs, no token:
+ * Forge signs those calls as the user).
  */
 
+import { utf8ToBase64 } from '../shared/js/imageUtils.js';
 import { applyDiagramToAdf, applySettingsToAdf } from '../shared/js/macroAdf.js';
 
 // The macro config budget the editor keeps to (shared/js/imageUtils.js sizeConfig.maxRequestSize).
@@ -10,7 +13,7 @@ export const maxDiagramBytes = 1048576;
 
 /** The SVG as the editor stores it (base64, in diagramCode), or null when it is over the budget. */
 export function encodeDiagram(svg, code) {
-  const diagramCode = Buffer.from(svg, 'utf8').toString('base64');
+  const diagramCode = utf8ToBase64(svg);
   return diagramCode.length + code.length > maxDiagramBytes ? null : diagramCode;
 }
 
@@ -88,7 +91,7 @@ export async function editPageAdf({
   }
   const collection = contentType === 'blogpost' ? 'blogposts' : 'pages';
   const pageUrl = `${apiBaseUrl}/wiki/api/v2/${collection}/${pageId}`;
-  const headers = { Accept: 'application/json', Authorization: `Bearer ${userToken}` };
+  const headers = { Accept: 'application/json', ...(userToken && { Authorization: `Bearer ${userToken}` }) };
 
   // More tries cover someone publishing the page between our read and write, and the other diagrams
   // on the page syncing on load at the same time.

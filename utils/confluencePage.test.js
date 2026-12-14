@@ -171,6 +171,23 @@ describe('saveDiagramToPage', () => {
     assert.equal(await save(fetchImpl, { pageId: '../spaces' }), 'error');
     assert.equal(puts.length, 0);
   });
+
+  it('saves from the browser through requestConfluence, which signs each call itself', async () => {
+    const { fetchImpl, puts } = fakeConfluence({ page: pageWith(forgeMacro(documentID)) });
+    const calls = [];
+    const requestConfluence = (url, options = {}) => {
+      calls.push({ url, headers: options.headers });
+      return fetchImpl(url, options);
+    };
+    // Drawn in the browser: text outside ASCII must still be stored as UTF-8 base64.
+    const drawn = '<svg><text>Café → 日本</text></svg>';
+
+    assert.equal(await save(requestConfluence, { apiBaseUrl: '', userToken: undefined, svg: drawn }), 'saved');
+    assert.ok(calls.every(({ url }) => url.startsWith('/wiki/api/v2/pages/123')));
+    assert.ok(calls.every(({ headers }) => !('Authorization' in headers)));
+    const saved = JSON.parse(puts[0].body.body.value).content[1].attrs.parameters.guestParams;
+    assert.equal(saved.diagramCode, Buffer.from(drawn, 'utf8').toString('base64'));
+  });
 });
 
 describe('applySettingsToAdf', () => {

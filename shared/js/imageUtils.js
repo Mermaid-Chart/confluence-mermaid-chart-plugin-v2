@@ -6,7 +6,7 @@ export const sizeConfig = {
   compressionMaxWidth: 1000
 };
 
-function utf8ToBase64(str) {
+export function utf8ToBase64(str) {
   return btoa(unescape(encodeURIComponent(str)));
 }
 

@@ -7,11 +7,13 @@ import { remoteInvoke } from './remote.js';
 import { DiagramSearch } from './search.js';
 import { buildFrameUrl, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
 import { EDIT_FROM_PAGE_MODE } from '../../../shared/js/editorModal.js';
+import { renderDiagram } from '../viewer/theme.js';
 import {
   compressForConfluence,
   calculateDataSize,
   extractBase64ForMacroBody,
   sizeConfig,
+  utf8ToBase64,
 } from '../../../shared/js/imageUtils.js';
 
 const html = htm.bind(h);
@@ -40,6 +42,24 @@ function looksLikeMermaidSource(value) {
 // "Insert Mermaid diagram" shows the Mermaid Chart search page (pickerPath), the same search
 // as the Mermaid Chart app. true switches it to the in-dialog DiagramSearch (search.js) instead.
 const useNativeSearch = false;
+
+/**
+ * What Sync draws with besides the code: the user's editor theme, the places of nodes moved by
+ * hand, and Mermaid Chart's last-saved time (so the page load doesn't sync it again). Empty when
+ * it can't be read: the diagram is then drawn with its type's default theme.
+ */
+async function drawingInfo(documentID) {
+  if (!documentID) {
+    return {};
+  }
+  try {
+    const latest = await remoteInvoke(`/forge/sync?${new URLSearchParams({ documentID })}`, { method: 'POST' });
+    return latest?.status === 'synced' ? latest : {};
+  } catch (error) {
+    console.warn({ err: error?.message }, 'Reading the theme and layout from Mermaid Chart failed');
+    return {};
+  }
+}
 
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
@@ -100,6 +120,22 @@ export function Form({ mcAccessToken, onLogout }) {
         (looksLikeMermaidSource(saveData.diagramCode) ? saveData.diagramCode : '') ||
         '';
 
+      // The page shows the diagram drawn from its code, as Sync draws it; the image the editor
+      // sends is used only for a diagram without code. Code with an error is not saved.
+      let mcUpdatedAt;
+      if (mermaidSource) {
+        const { theme, positions, mcUpdatedAt: savedAt } = await drawingInfo(saveData.documentID);
+        let svg;
+        try {
+          svg = await renderDiagram(mermaidSource, { theme, positions });
+        } catch (error) {
+          console.warn({ err: error?.message }, 'The diagram has an error');
+          throw new Error('This diagram has an error. Open it in the editor, fix it, then save again.');
+        }
+        diagramImage = utf8ToBase64(svg);
+        mcUpdatedAt = savedAt;
+      }
+
       // Resubmit every Connect field so the first Forge save keeps legacy params.
       const macroParams = dropNulls({
         documentID: saveData.documentID,
@@ -109,6 +145,7 @@ export function Form({ mcAccessToken, onLogout }) {
         caption: saveData.caption,
         diagramCode: diagramImage,
         mcSourceCode: mermaidSource,
+        mcUpdatedAt,
         mcDiagramType: saveData.mcDiagramType || 'unknown',
         size: saveData.size,
         autoSync: saveData.autoSync,
@@ -332,9 +369,8 @@ export function Form({ mcAccessToken, onLogout }) {
     minor: diagram.minor,
     caption: diagram.title || '',
     size: 'Large',
-    ...(diagram.svg
-      ? { diagramImage: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram.svg)}`, mcSourceCode: diagram.code }
-      : {}),
+    // saveDiagram draws the SVG from the code.
+    ...(diagram.code ? { mcSourceCode: diagram.code } : {}),
   });
 
   const insertResult = async (result) => {
@@ -360,7 +396,7 @@ export function Form({ mcAccessToken, onLogout }) {
   const openResult = async (result) => {
     setSearchState({ busy: true, error: '' });
     try {
-      const diagram = result.saved ? await prepareResult(result) : { ...result.diagram, svg: '' };
+      const diagram = result.saved ? await prepareResult(result) : { ...result.diagram, code: '' };
       if (!diagram) {
         return;
       }

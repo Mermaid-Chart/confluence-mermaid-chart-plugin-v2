@@ -13,6 +13,8 @@
     inset: 0;
     overflow: hidden;
     outline: none;
+    /* A drag pans instead of selecting text (panZoom.js leaves the press to the browser). */
+    user-select: none;
 }
 .mc-box.is-interactive .mc-viewport {
     cursor: grab;

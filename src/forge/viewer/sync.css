@@ -43,7 +43,8 @@
 .mc-bar .mc-sync[data-state='ok']::after,
 .mc-bar .mc-sync[data-state='stale']::after,
 .mc-bar .mc-sync[data-state='unsaved']::after,
-.mc-bar .mc-sync[data-state='error']::after {
+.mc-bar .mc-sync[data-state='error']::after,
+.mc-bar .mc-sync[data-state='invalid']::after {
     content: '';
     position: absolute;
     top: 3px;
@@ -57,6 +58,7 @@
 .mc-bar .mc-sync[data-state='unsaved']::after {
     background: #e2b203;
 }
-.mc-bar .mc-sync[data-state='error']::after {
+.mc-bar .mc-sync[data-state='error']::after,
+.mc-bar .mc-sync[data-state='invalid']::after {
     background: #c9372c;
 }

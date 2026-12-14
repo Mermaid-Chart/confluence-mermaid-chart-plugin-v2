@@ -96,7 +96,6 @@ function isDarkColor(color) {
  * @param {{
  *   container: HTMLElement,
  *   maxFitWidth?: number,
- *   clickOpensFullscreen: boolean,
  *   documentID?: string,
  *   openEditor?: () => Promise<boolean>,
  *   canTheme: boolean,
@@ -105,15 +104,14 @@ function isDarkColor(color) {
  *   onThemeIntent?: () => void,
  *   exportNames: () => string[],
  * }} options
- *   `maxFitWidth`: the macro's size setting in px (caps the fitted diagram). `clickOpensFullscreen`:
- *   true on the published page, false in the page editor. `openEditor`: "Edit" beside Share opens
- *   the Mermaid editor this way (no Edit without it).
+ *   `maxFitWidth`: the macro's size setting in px (caps the fitted diagram). `openEditor`: "Edit"
+ *   beside Share opens the Mermaid editor this way (no Edit without it). Only the full-screen button
+ *   opens full screen.
  *   `exportNames`: candidates for the file name.
  */
 export function createInlineView({
     container,
     maxFitWidth = Infinity,
-    clickOpensFullscreen,
     documentID,
     openEditor,
     canTheme,
@@ -131,7 +129,7 @@ export function createInlineView({
     viewport.setAttribute('role', 'group');
     viewport.setAttribute(
         'aria-label',
-        `Mermaid diagram. Drag to move it, hold ${zoomModifierName()} and scroll to zoom${clickOpensFullscreen ? ', click to open it full screen' : ''}.`,
+        `Mermaid diagram. Drag to move it, hold ${zoomModifierName()} and scroll to zoom.`,
     );
 
     const statusEl = el('div', 'mc-status');
@@ -263,7 +261,6 @@ export function createInlineView({
             onPlainWheel: showHint,
             // At the fitted size one finger scrolls the page; once zoomed in it moves the diagram.
             canTouchPan: () => !zoom.isFitted(),
-            onTap: clickOpensFullscreen ? openFullscreen : undefined,
         });
         bindZoomKeys(viewport, zoom);
         let lastWidth = 0;

@@ -7,7 +7,7 @@ import {
   savedKey,
   savedTtlSeconds,
 } from '../utils/aiSaved.js';
-import { encodeDiagram, saveDiagramToPage, saveSettingsToPage } from '../utils/confluencePage.js';
+import { saveSettingsToPage } from '../utils/confluencePage.js';
 import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagramList.js';
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
@@ -99,11 +99,11 @@ export default function forgeRoutes(app, mermaidAPI) {
     }
   });
 
-  // Sync on the diagram (the button, and once on page load with `auto=1`): fetches the diagram as it
-  // is now in Mermaid Chart with the signed-in user's token. `since` is Mermaid Chart's last-saved
-  // time stored on the page: when it still matches, nothing is fetched or saved ('unchanged').
-  // Published page: saves it into the page, so it stays after a reload. Page editor (`draft=1`):
-  // only returns it, and the viewer writes it into the draft.
+  // Sync on the diagram (the button, once on page load, and the editor's Save): what the plugin needs
+  // to draw the diagram as it is now in Mermaid Chart (code, positions, the user's theme), fetched
+  // with the signed-in user's token. `since` is Mermaid Chart's last-saved time stored on the page:
+  // when it still matches, the answer is 'unchanged'. The viewer draws the SVG and saves it into
+  // the page or the draft itself.
   app.post('/forge/sync', requireForgeInvocation, async (req, res) => {
     try {
       const { accountId, apiBaseUrl, userToken } = req.forge;
@@ -113,40 +113,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       }
       const documentID = String(req.query.documentID ?? '');
       const since = String(req.query.since ?? '');
-      const latest = await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since });
-      if (latest.status !== 'synced') {
-        return res.json(latest);
-      }
-      if (req.query.draft === '1') {
-        const diagramCode = encodeDiagram(latest.svg, latest.code);
-        return res.json(
-          diagramCode
-            ? { status: 'synced', code: latest.code, mcUpdatedAt: latest.mcUpdatedAt, diagramCode }
-            : { status: 'too-large' },
-        );
-      }
-      // The time written into the macro's updatedAt: the page shows it as "Updated …" straight away.
-      const updatedAt = Date.now();
-      const saved = await saveDiagramToPage({
-        apiBaseUrl,
-        userToken,
-        pageId: String(req.query.pageId ?? ''),
-        documentID,
-        code: latest.code,
-        svg: latest.svg,
-        mcUpdatedAt: latest.mcUpdatedAt,
-        auto: req.query.auto === '1',
-        now: () => updatedAt,
-      });
-      if (saved === 'saved') {
-        return res.json({ ...latest, updatedAt: String(updatedAt) });
-      }
-      // The reader can open the diagram but not edit the page: show the latest without saving it.
-      if (saved === 'no-page-access') {
-        return res.json({ ...latest, unsaved: true });
-      }
-      // 'unchanged' lets the button say the diagram is already up to date.
-      return res.json({ status: saved });
+      return res.json(await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since }));
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
       return res.status(500).json({ error: 'sync failed', details: e.message });
@@ -159,6 +126,10 @@ export default function forgeRoutes(app, mermaidAPI) {
   app.post('/forge/settings', requireForgeInvocation, async (req, res) => {
     try {
       const { apiBaseUrl, userToken } = req.forge;
+      // editPageAdf sends no Authorization without a token (the viewer's requestConfluence case).
+      if (!userToken) {
+        return res.status(401).json({ error: 'Missing Confluence user token' });
+      }
       const { size, caption = '', autoSync } = req.query;
       if (!SETTINGS_SIZES.has(size) || typeof caption !== 'string' || caption.length > 500 || !['true', 'false'].includes(autoSync)) {
         return res.status(400).json({ error: 'invalid settings' });

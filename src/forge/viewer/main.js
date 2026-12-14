@@ -1,4 +1,4 @@
-import { events, view, Modal } from '@forge/bridge';
+import { events, view, Modal, requestConfluence } from '@forge/bridge';
 import { getMacroContent, updateMacro } from '@forge/confluence-bridge';
 import { IMAGE_SIZES } from '../../../shared/js/constatnts.js';
 import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
@@ -11,9 +11,10 @@ import { FULLSCREEN_MODE, THEME_PICKED_EVENT, renderFullscreen } from './fullscr
 import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
 import { addSettingsControl } from './settings.js';
+import { encodeDiagram, saveDiagramToPage } from '../../../utils/confluencePage.js';
 import { remoteInvoke } from '../editor/remote.js';
 import { diagramVersion, loadPageTheme, propertiesPath, savePageTheme } from './pageThemes.js';
-import { isDarkTheme, preloadTheming, renderThemed, sourceTitle } from './theme.js';
+import { isDarkTheme, preloadTheming, renderDiagram, renderThemed, sourceTitle } from './theme.js';
 import '../../../shared/css/general.css';
 import './viewer.css';
 import './fullscreen.css';
@@ -209,24 +210,47 @@ async function saveSettings(settings) {
 }
 
 /**
- * Shows what Sync brought back from Mermaid Chart. In the page editor it goes into the draft; on a
- * published page the backend has already saved it into the page (unless `unsaved`: the reader
- * can't edit the page, so it is only shown).
- * @returns {Promise<boolean>|undefined} false when it could not be saved into the draft
+ * Sync's latest diagram from Mermaid Chart: drawn here from its code as Mermaid Chart's editor draws
+ * it, then saved (into the draft in the page editor, into the page otherwise) and shown. Code with an
+ * error is neither saved nor shown: the page keeps its last working diagram.
+ * @returns {Promise<string>} what Sync reports (sync.js `render`)
  */
-function showSyncResult(result) {
-    if (page.isEditing) {
-        return saveToDraft({
-            diagramCode: result.diagramCode,
-            mcSourceCode: result.code,
-            mcUpdatedAt: result.mcUpdatedAt,
-            updatedAt: String(Date.now()),
-        }, { announce: false });
+async function showSyncResult(result, { auto }) {
+    let svg;
+    try {
+        svg = await renderDiagram(result.code, { theme: result.theme, positions: result.positions });
+    } catch (error) {
+        console.warn({ err: error?.message }, 'The latest diagram in Mermaid Chart has an error');
+        return 'invalid';
     }
-    // updatedAt is what the backend wrote into the page; an older backend doesn't send it.
-    showWebAppDiagram(result.svg, result.code, result.unsaved ? undefined : String(result.updatedAt ?? Date.now()));
-    page.config.mcUpdatedAt = result.mcUpdatedAt;
-    return undefined;
+    if (page.isEditing) {
+        const diagramCode = encodeDiagram(svg, result.code);
+        if (!diagramCode) {
+            return 'too-large';
+        }
+        const changes = { diagramCode, mcSourceCode: result.code, mcUpdatedAt: result.mcUpdatedAt, updatedAt: String(Date.now()) };
+        return (await saveToDraft(changes, { announce: false })) ? 'updated' : 'error';
+    }
+    // The time written into the macro's updatedAt: the page shows it as "Updated …" straight away.
+    const updatedAt = String(Date.now());
+    const saved = await saveDiagramToPage({
+        apiBaseUrl: '',
+        pageId: page.pageId,
+        documentID: page.config.documentID,
+        code: result.code,
+        svg,
+        mcUpdatedAt: result.mcUpdatedAt,
+        auto,
+        fetchImpl: requestConfluence,
+        now: () => updatedAt,
+    });
+    if (saved === 'saved' || saved === 'no-page-access') {
+        // No page access: the reader sees the latest, but it isn't saved.
+        showWebAppDiagram(svg, result.code, saved === 'saved' ? updatedAt : undefined);
+        page.config.mcUpdatedAt = result.mcUpdatedAt;
+        return saved === 'saved' ? 'updated' : 'unsaved';
+    }
+    return saved;
 }
 
 const hasSource = () => typeof page.config.mcSourceCode === 'string' && page.config.mcSourceCode.trim() !== '';
@@ -246,8 +270,6 @@ function mountPage() {
         // The box spans the macro; the size setting (e.g. Medium = 400px) only caps how wide the
         // diagram is drawn when fitted, as the page has always shown it.
         maxFitWidth: resolveSizeWidth(page.config.size),
-        // In the editor a click on the diagram doesn't open full screen (zoom and pan still work there).
-        clickOpensFullscreen: !page.isEditing,
         documentID: page.config.documentID,
         // "Edit" beside Share: in the page editor, and on the published page for people who can
         // save the diagram into it (the same people as Sync). Anonymous readers get no Edit.
