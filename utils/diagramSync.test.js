@@ -27,7 +27,7 @@ const sync = (fetchImpl) =>
 describe('fetchLatestDiagram', () => {
   it('returns the latest code and a freshly rendered SVG', async () => {
     const { fetchImpl, calls } = fakeFetch({
-      document: { status: 200, body: { code: 'flowchart LR\n  A --> B' } },
+      document: { status: 200, body: { code: 'flowchart LR\n  A --> B', updatedAt: '2026-12-11T10:00:00.000Z' } },
       svg: { status: 200, body: '<svg id="latest"></svg>' },
     });
 
@@ -35,10 +35,42 @@ describe('fetchLatestDiagram', () => {
       status: 'synced',
       code: 'flowchart LR\n  A --> B',
       svg: '<svg id="latest"></svg>',
+      mcUpdatedAt: '2026-12-11T10:00:00.000Z',
     });
     assert.equal(calls[0].url, `${baseURL}/rest-api/documents/${documentID}`);
     assert.equal(calls[1].url, `${baseURL}/raw/${documentID}?theme=light&format=svg&type=editor`);
     assert.equal(calls[0].options.headers.Authorization, 'Bearer mc-token');
+  });
+
+  it('skips the render when Mermaid Chart has not saved the diagram since the page did', async () => {
+    const { fetchImpl, calls } = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR', updatedAt: '2026-12-11T10:00:00.000Z' } },
+    });
+    const result = await fetchLatestDiagram({
+      baseURL,
+      token: 'mc-token',
+      documentID,
+      since: '2026-12-11T10:00:00.000Z',
+      fetchImpl,
+    });
+    assert.deepEqual(result, { status: 'unchanged' });
+    assert.equal(calls.length, 1);
+  });
+
+  it('fetches the diagram when Mermaid Chart saved it after the page did', async () => {
+    const { fetchImpl, calls } = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR', updatedAt: '2026-12-11T11:00:00.000Z' } },
+    });
+    const result = await fetchLatestDiagram({
+      baseURL,
+      token: 'mc-token',
+      documentID,
+      since: '2026-12-11T10:00:00.000Z',
+      fetchImpl,
+    });
+    assert.equal(result.status, 'synced');
+    assert.equal(result.mcUpdatedAt, '2026-12-11T11:00:00.000Z');
+    assert.equal(calls.length, 2);
   });
 
   it('reports a deleted diagram', async () => {
@@ -130,6 +162,7 @@ describe('fetchLatestDiagram when Mermaid Chart redirects the SVG to another hos
       status: 'synced',
       code: 'flowchart LR\n  A --> B',
       svg: '<svg id="latest"></svg>',
+      mcUpdatedAt: '',
     });
     assert.equal(calls[1].options.redirect, 'manual');
     assert.equal(calls[2].url, `https://test.mermaid.ai/raw/${documentID}?theme=light&format=svg`);

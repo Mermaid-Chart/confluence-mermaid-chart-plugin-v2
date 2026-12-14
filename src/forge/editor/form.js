@@ -111,6 +111,7 @@ export function Form({ mcAccessToken, onLogout }) {
         mcSourceCode: mermaidSource,
         mcDiagramType: saveData.mcDiagramType || 'unknown',
         size: saveData.size,
+        autoSync: saveData.autoSync,
         updatedAt: String(Date.now()),
       });
 

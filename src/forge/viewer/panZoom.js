@@ -59,6 +59,8 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
     let target;
     let natural;
     let fitCap = Infinity;
+    let ownCap = Infinity;
+    let fitWidth = maxFitWidth;
     const state = { scale: 1, x: 0, y: 0, fitMode: true };
     let frame = 0;
 
@@ -66,8 +68,8 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
         target = next.svg || next.img;
         natural = naturalSize(next);
         const ownMaxWidth = parseFloat(target.style.maxWidth);
-        const ownCap = keepOwnMaxWidth && ownMaxWidth > 0 ? ownMaxWidth / natural.width : Infinity;
-        fitCap = Math.min(ownCap, maxFitWidth / natural.width);
+        ownCap = keepOwnMaxWidth && ownMaxWidth > 0 ? ownMaxWidth / natural.width : Infinity;
+        fitCap = Math.min(ownCap, fitWidth / natural.width);
         // The page viewer styles the SVG as width:100%/height:auto, and Mermaid adds an
         // inline max-width. Here the element must be free to grow past its natural size.
         target.style.maxWidth = 'none';
@@ -191,7 +193,14 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
 
     const isFitted = () => state.fitMode;
 
-    return { zoomBy, zoomTo, fit, reset, panBy, centerOn, onResize, setDiagram, fittedHeight, isFitted };
+    /** A new size setting (the macro's Size): fit no wider than `width` from now on. */
+    function setMaxFitWidth(width) {
+        fitWidth = width;
+        fitCap = Math.min(ownCap, fitWidth / natural.width);
+        fit();
+    }
+
+    return { zoomBy, zoomTo, fit, reset, panBy, centerOn, onResize, setDiagram, fittedHeight, isFitted, setMaxFitWidth };
 }
 
 /**

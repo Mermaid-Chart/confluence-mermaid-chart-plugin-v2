@@ -36,12 +36,14 @@ async function failureStatus(response) {
 }
 
 /**
+ * `since`: Mermaid Chart's last-saved time stored on the page. When the diagram still has it, the
+ * answer is 'unchanged' without rendering anything.
  * @returns {Promise<
- *   | { status: 'synced', code: string, svg: string }
- *   | { status: 'deleted' | 'no-access' | 'unavailable' | 'signed-out' | 'error' }
+ *   | { status: 'synced', code: string, svg: string, mcUpdatedAt: string }
+ *   | { status: 'unchanged' | 'deleted' | 'no-access' | 'unavailable' | 'signed-out' | 'error' }
  * >}
  */
-export async function fetchLatestDiagram({ baseURL, token, documentID, fetchImpl = fetch }) {
+export async function fetchLatestDiagram({ baseURL, token, documentID, since = '', fetchImpl = fetch }) {
   if (!uuidPattern.test(documentID ?? '')) {
     return { status: 'error' };
   }
@@ -53,9 +55,13 @@ export async function fetchLatestDiagram({ baseURL, token, documentID, fetchImpl
   if (!documentResponse.ok) {
     return { status: await failureStatus(documentResponse) };
   }
-  const { code } = await documentResponse.json();
+  const { code, updatedAt } = await documentResponse.json();
   if (typeof code !== 'string' || !code.trim()) {
     return { status: 'error' };
+  }
+  const mcUpdatedAt = typeof updatedAt === 'string' ? updatedAt : '';
+  if (since && mcUpdatedAt === since) {
+    return { status: 'unchanged' };
   }
 
   // mermaidchart.com/raw 301s to mermaid.ai, and fetch drops the token on a redirect to another
@@ -77,5 +83,5 @@ export async function fetchLatestDiagram({ baseURL, token, documentID, fetchImpl
   if (!svgResponse.ok) {
     return { status: 'error' };
   }
-  return { status: 'synced', code, svg: await svgResponse.text() };
+  return { status: 'synced', code, svg: await svgResponse.text(), mcUpdatedAt };
 }
