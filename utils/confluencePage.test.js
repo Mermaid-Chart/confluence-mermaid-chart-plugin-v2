@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyDiagramToAdf, applySettingsToAdf } from '../shared/js/macroAdf.js';
-import { saveDiagramToPage, saveSettingsToPage } from './confluencePage.js';
+import { editPageAdf, saveDiagramToPage, saveSettingsToPage } from './confluencePage.js';
 
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const otherID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -219,5 +219,21 @@ describe('saveSettingsToPage', () => {
     assert.equal(saved, 'saved');
     assert.equal(puts[0].body.version.number, 8);
     assert.match(puts[0].body.body.value, /"caption":"New"/);
+  });
+});
+
+describe('editPageAdf', () => {
+  it('does not save a page without a title', async () => {
+    const page = { ...pageWith(forgeMacro(documentID)), title: '' };
+    const { fetchImpl, puts } = fakeConfluence({ page });
+    const status = await editPageAdf({
+      apiBaseUrl,
+      userToken: 'u',
+      pageId: '123',
+      edit: () => 'changed',
+      fetchImpl,
+    });
+    assert.equal(status, 'untitled-page');
+    assert.equal(puts.length, 0);
   });
 });

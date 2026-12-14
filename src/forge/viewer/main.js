@@ -172,6 +172,7 @@ async function writeDraft(config) {
 const SETTINGS_PROBLEMS = {
     'no-page-access': 'You need permission to edit this page to change these settings.',
     'not-on-page': "This diagram isn't on the published page yet. Publish the page, then try again.",
+    'untitled-page': 'Give this page a title and publish it, then try again.',
 };
 
 /**

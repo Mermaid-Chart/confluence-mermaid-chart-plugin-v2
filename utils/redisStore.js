@@ -10,7 +10,8 @@ export function createRedisStore() {
 
   return {
     get: (key, clientKey) => client.get(redisKey(key, clientKey)),
-    set: (key, val, clientKey) => client.set(redisKey(key, clientKey), val),
+    // options: Upstash set options, e.g. { ex: seconds } to expire the key.
+    set: (key, val, clientKey, options) => client.set(redisKey(key, clientKey), val, options),
     del: (key, clientKey) => client.del(redisKey(key, clientKey)),
   };
 }

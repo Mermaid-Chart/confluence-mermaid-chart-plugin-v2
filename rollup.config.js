@@ -56,7 +56,9 @@ const forgeEditor = {
     copy({
       targets: [
         { src: 'src/forge/editor/index.html', dest: 'static/editor' },
-        { src: 'public/spinner.svg', dest: 'static/editor' }
+        { src: 'public/spinner.svg', dest: 'static/editor' },
+        { src: 'public/mermaid-icon.svg', dest: 'static/editor' },
+        { src: 'public/design-icons/*.svg', dest: 'static/editor/design-icons' }
       ]
     }),
     postcss({
@@ -73,4 +75,34 @@ const forgeEditor = {
   ]
 };
 
-export default [forgeViewer, forgeEditor];
+const forgeGenerator = {
+  input: 'src/forge/generator/main.js',
+  output: {
+    format: 'es',
+    file: 'static/generator/generator.js',
+    inlineDynamicImports: true
+  },
+  plugins: [
+    copy({
+      targets: [
+        { src: 'src/forge/generator/index.html', dest: 'static/generator' },
+        { src: 'public/spinner.svg', dest: 'static/generator' },
+        { src: 'public/mermaid-icon.svg', dest: 'static/generator' },
+        { src: 'public/design-icons/*.svg', dest: 'static/generator/design-icons' }
+      ]
+    }),
+    postcss({
+      extract: 'generator.css',
+      minimize: production,
+      config: false
+    }),
+    resolve({
+      browser: true,
+      dedupe: ['preact']
+    }),
+    commonjs(),
+    production && terser()
+  ]
+};
+
+export default [forgeViewer, forgeEditor, forgeGenerator];
