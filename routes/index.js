@@ -1,5 +1,6 @@
 import {fetchToken, saveToken} from '../utils/index.js';
 import {MermaidChart} from '../utils/MermaidChart.js';
+import {createLoginDataHandler, trackingParams} from './loginData.js';
 
 const MC_BASE_URL = process.env.MC_BASE_URL || "https://test.mermaidchart.com";
 
@@ -104,13 +105,7 @@ export default function routes(app, addon) {
       user = access_token ? await mermaidAPI.getUser(access_token) : undefined
     } catch (e) {}
 
-    const auth = user ? {} : await mermaidAPI.getAuthorizationData({
-      trackingParams: {
-        utm_source: 'mermaid_chart_confluence_plugin',
-        utm_medium: 'confluence',
-        utm_campaign: 'confluence_plugin'
-      }
-    })
+    const auth = user ? {} : await mermaidAPI.getAuthorizationData({ trackingParams })
 
     res.render("editor.hbs", {
       MC_BASE_URL: MC_BASE_URL,
@@ -120,6 +115,8 @@ export default function routes(app, addon) {
       user: user ? JSON.stringify(user) : 'null'
     });
   });
+
+  app.get("/login_data", addon.checkValidToken(), createLoginDataHandler(mermaidAPI));
 
   app.get("/check_token", addon.checkValidToken(), async (req, res) => {
     if (!req.query.state) {

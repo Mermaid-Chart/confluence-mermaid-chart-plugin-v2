@@ -3,6 +3,7 @@ import {useState} from 'https://esm.sh/preact/hooks';
 import htm from 'https://esm.sh/htm';
 import {Login} from './login.js';
 import {Form} from './form.js';
+import {getContextJWT} from './loginData.js';
 
 const html = htm.bind(h);
 
@@ -27,7 +28,7 @@ function App() {
         await fetch('/logout', {
             method: 'post',
             headers: {
-                Authorization: `JWT ${JWTToken}`,
+                Authorization: `JWT ${await getContextJWT(window.AP, JWTToken)}`,
             },
         });
         setAccessToken(undefined);
