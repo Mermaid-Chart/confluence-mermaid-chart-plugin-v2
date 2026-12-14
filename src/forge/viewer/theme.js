@@ -1,7 +1,8 @@
 /**
- * Re-draws a diagram from its Mermaid source with the reader's chosen theme, using
- * Mermaid Chart's own Mermaid build (@mermaid-chart/mermaid). Nothing here writes anything: the
- * page view saves the chosen theme id into the page (main.js), and only the id, never this output.
+ * Draws a diagram from its Mermaid source with Mermaid Chart's own Mermaid build
+ * (@mermaid-chart/mermaid): in the reader's chosen theme (renderThemed; only the theme id is saved,
+ * never this output), or as Mermaid Chart's editor draws it (renderDiagram), which Sync and the
+ * editor save into the page.
  *
  * The library is large, so it is imported on first use. The page view loads it only for a diagram
  * that has a theme saved on the page; otherwise only the full-screen view does.
@@ -149,7 +150,46 @@ export async function preloadTheming(source) {
  * @param {string} themeId one of THEMES
  * @returns {Promise<string>} SVG markup
  */
-export async function renderThemed(source, themeId) {
+export function renderThemed(source, themeId) {
+    return render(withoutThemeSettings(source), themeId, isDarkTheme(themeId) ? BACKGROUNDS.dark : BACKGROUNDS.light);
+}
+
+// Diagram types Mermaid Chart's editor draws in redux-color by default (collab util.ts REDUX_COLOR_DIAGRAM_TYPES).
+const REDUX_COLOR_TYPES = new Set([
+    'agentflow', 'class', 'classDiagram', 'er', 'flowchart', 'flowchart-v2', 'mindmap', 'requirement',
+    'sequence', 'state', 'stateDiagram', 'swimlane', 'usecase', 'venn',
+]);
+
+/**
+ * The theme Mermaid Chart's editor draws a diagram in (collab util.ts getTheme): the diagram's own,
+ * else the user's editor theme, else its type's default.
+ */
+export function editorTheme(source, userTheme, diagramType) {
+    return declaredTheme(source) || userTheme || (REDUX_COLOR_TYPES.has(diagramType) ? 'redux-color' : 'default');
+}
+
+// The background Mermaid Chart puts behind an exported diagram (collab C.ExportBackgroundWhite / Dark).
+const EXPORT_BACKGROUNDS = { light: '#ffffff', dark: '#232030' };
+
+/**
+ * Draws the diagram as Mermaid Chart's editor saves it for the plugin (its /raw `type=editor`
+ * export): the diagram's own settings kept, the theme from editorTheme, nodes moved by hand at
+ * their saved places. Throws when the code has an error, so a broken diagram is never saved.
+ * @param {string} source Mermaid source of the diagram
+ * @param {{ theme?: string, positions?: object }} [options] the user's editor theme and Mermaid
+ *   Chart's saved positions (from /forge/sync)
+ * @returns {Promise<string>} SVG markup
+ */
+export async function renderDiagram(source, { theme = '', positions } = {}) {
+    const mermaid = await loadMermaid();
+    // Mermaid Chart's build answers with the parsed diagram (detectType alone fails until Mermaid has
+    // loaded its diagram types). Code with an error throws here or in render() below.
+    const { diagram } = await mermaid.parse(source);
+    const themeId = editorTheme(source, theme, diagram?.type ?? '');
+    return render(source, themeId, isDarkTheme(themeId) ? EXPORT_BACKGROUNDS.dark : EXPORT_BACKGROUNDS.light, positions);
+}
+
+async function render(source, themeId, background, positions) {
     const mermaid = await loadMermaid();
     // securityLevel 'strict' keeps click handlers and raw HTML out; the SVG is sanitized again before mounting.
     mermaid.initialize({
@@ -160,8 +200,8 @@ export async function renderThemed(source, themeId) {
     });
     const id = `mc-themed-${frameKey}-${(renderCount += 1)}`;
     try {
-        const { svg } = await mermaid.render(id, withoutThemeSettings(source));
-        return withBackground(svg, isDarkTheme(themeId) ? BACKGROUNDS.dark : BACKGROUNDS.light);
+        const { svg } = await mermaid.render(id, source, undefined, positions);
+        return withBackground(svg, background);
     } finally {
         // A failed render can leave its scratch element in the page.
         document.getElementById(id)?.remove();

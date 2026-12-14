@@ -78,7 +78,7 @@ export async function listMermaidChartDiagrams({ baseURL, token, fetchImpl = fet
 /**
  * An existing Mermaid Chart diagram as it is now, ready to insert as macro config.
  * @returns {Promise<
- *   | { status: 'ready', diagram: { documentID, projectID, major, minor, title, code, svg } }
+ *   | { status: 'ready', diagram: { documentID, projectID, major, minor, title, code } }
  *   | { status: 'signed-out' | 'deleted' | 'no-access' | 'unavailable' | 'error' }
  * >}
  */
@@ -106,7 +106,6 @@ export async function prepareExistingDiagram({ baseURL, token, documentID, fetch
       minor: document.minor ?? 1,
       title: typeof document.title === 'string' ? document.title : '',
       code: latest.code,
-      svg: latest.svg,
     },
   };
 }

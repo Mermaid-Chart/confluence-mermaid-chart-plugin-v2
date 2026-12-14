@@ -23,6 +23,7 @@ const BUTTON_STATES = {
     stale: 'This may not be the latest version. Select to sync with Mermaid Chart.',
     unsaved: "Showing the latest version from Mermaid Chart. You can't save it to this page.",
     error: "Couldn't sync this diagram. Select to try again.",
+    invalid: 'The latest version in Mermaid Chart has an error. Fix it there, then select to sync.',
 };
 
 /** One-line explanation when the diagram can't be synced. */
@@ -40,16 +41,14 @@ function syncMessage(status) {
         'not-on-page': "This diagram isn't on the published page yet. Publish the page, then sync.",
         'too-large': `The latest version is too large to save here. ${EDIT} to save a smaller copy.`,
         unsaved: 'Showing the latest version. You need permission to edit this page to save it.',
+        invalid: 'The latest version in Mermaid Chart has an error, so this page keeps the last working one. Fix it in Mermaid Chart, then sync.',
     };
     return messages[status] ?? "Couldn't sync this diagram. Please try again.";
 }
 
-/**
- * The backend fetches the latest diagram and, on a published page, saves it into the page as a new
- * version. Empty options are left out of the query.
- */
-function syncOnPage(options) {
-    const query = new URLSearchParams(Object.entries(options).filter(([, value]) => value));
+/** The backend fetches the latest code (with what's needed to draw it) from Mermaid Chart. */
+function fetchLatest(documentID, since) {
+    const query = new URLSearchParams(since ? { documentID, since } : { documentID });
     return remoteInvoke(`/forge/sync?${query}`, { method: 'POST' });
 }
 
@@ -78,16 +77,18 @@ export async function signIn() {
 }
 
 /**
- * Adds a "Sync" button to the diagram. It fetches the diagram as it is now in Mermaid Chart and
- * shows it in place: on a published page the backend also saves it into the page; in the page
- * editor (`draft`) `render` writes it into the draft.
+ * Adds a "Sync" button to the diagram. It fetches the diagram as it is now in Mermaid Chart, and
+ * `render` draws it, saves it (into the page, or the draft in the page editor) and shows it.
  * @param {{
  *   slot: HTMLElement, status: HTMLElement, documentID: string, pageId: string, draft: boolean,
- *   getSince: () => string, render: (result: object) => (boolean | void | Promise<boolean | void>),
+ *   getSince: () => string,
+ *   render: (result: object, options: { auto: boolean }) => Promise<string>,
  * }} options
  *   `slot` takes the button (in the diagram's bar) and `status` the message (inlineView.js).
  *   `getSince`: Mermaid Chart's last-saved time stored on the page (the page-load sync skips an
- *   unchanged diagram). `render` shows the backend's `synced` answer; false when that failed.
+ *   unchanged diagram). `render` takes the backend's `synced` answer and resolves to 'updated',
+ *   'unchanged', 'unsaved' (shown, but the reader can't edit the page), 'invalid' (the code has an
+ *   error: nothing saved) or another status of syncMessage.
  * @returns {{ sync: (options?: { auto?: boolean }) => Promise<void> }} `auto`: the sync on page load,
  *   which only reports the reader's own access problems on the button. `sync` also runs after "Edit"
  *   saves in the Mermaid editor.
@@ -173,29 +174,25 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
 
     /** Shows what one sync found; returns the button state. */
     async function settle(result, auto) {
-        const found = result?.status ?? 'error';
+        let found = result?.status ?? 'error';
         if (found === 'synced') {
-            if ((await render(result)) === false) {
-                showNotice('error');
-                return 'error';
-            }
-            if (result.unsaved) {
-                if (!auto) {
-                    showNotice('unsaved');
-                }
-                return 'unsaved';
-            }
+            found = await render(result, { auto });
+        }
+        if (found === 'updated') {
             showNotice('updated');
             return 'ok';
         }
-        if (found === 'unchanged') {
+        if (found === 'unchanged' || found === 'unsaved') {
             if (!auto) {
-                showNotice('unchanged');
+                showNotice(found);
             }
-            return 'ok';
+            return found === 'unsaved' ? 'unsaved' : 'ok';
         }
         if (!auto || !QUIET_STATUSES.has(found)) {
             showNotice(found);
+        }
+        if (found === 'invalid') {
+            return 'invalid';
         }
         return QUIET_STATUSES.has(found) ? 'stale' : 'error';
     }
@@ -215,16 +212,10 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
         }
         let state = 'error';
         try {
-            const result = await syncOnPage({
-                documentID,
-                pageId,
-                since: auto ? getSince() : '',
-                draft: draft ? '1' : '',
-                auto: auto ? '1' : '',
-            });
-            // The reply reached this frame, so it shows the result itself.
-            takeRecentSync();
+            const result = await fetchLatest(documentID, auto ? getSince() : '');
             state = await settle(result, auto);
+            // The save finished in this frame, so it showed the result itself.
+            takeRecentSync();
         } catch (error) {
             takeRecentSync();
             console.error({ err: error.message }, 'Sync failed');

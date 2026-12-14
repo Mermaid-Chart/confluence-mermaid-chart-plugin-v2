@@ -211,14 +211,13 @@ export function createZoomController({ viewport, stage, diagram, readout = null,
  *   wheelNeedsModifier?: boolean,
  *   onPlainWheel?: () => void,
  *   canTouchPan?: () => boolean,
- *   onTap?: () => void,
  * }} [options]
  *   `wheelNeedsModifier`: zoom only on Ctrl/⌘ + wheel (and trackpad pinch, which the browser sends
  *   as Ctrl + wheel); a plain wheel is left alone so the page around keeps scrolling, and
  *   `onPlainWheel` is told about it. `canTouchPan`: whether one finger pans the diagram now (when it
- *   doesn't, the finger scrolls the page). `onTap`: a click or tap that did not move.
+ *   doesn't, the finger scrolls the page).
  */
-export function bindPointerAndWheel(viewport, zoom, { wheelNeedsModifier = false, onPlainWheel, canTouchPan = () => true, onTap } = {}) {
+export function bindPointerAndWheel(viewport, zoom, { wheelNeedsModifier = false, onPlainWheel, canTouchPan = () => true } = {}) {
     viewport.addEventListener('wheel', (event) => {
         const zoomGesture = event.ctrlKey || event.metaKey;
         if (wheelNeedsModifier && !zoomGesture) {
@@ -275,13 +274,10 @@ export function bindPointerAndWheel(viewport, zoom, { wheelNeedsModifier = false
         } catch {
             // The pointer is already gone (released before this ran): nothing to capture.
         }
-        if (!touch) {
-            event.preventDefault();
-            // Focus for the + / - / 0 keys, without the keyboard focus ring: a mouse user shouldn't
-            // get a blue border over the diagram they are dragging (Tab still shows it).
-            viewport.focus({ preventScroll: true, focusVisible: false });
-        }
+        // No preventDefault() here: it stops the frame's mousedown/mouseup, which the Confluence
+        // editor needs to select the macro. CSS user-select and the dragstart below do its job.
     });
+    viewport.addEventListener('dragstart', (event) => event.preventDefault());
     viewport.addEventListener('pointermove', (event) => {
         if (!pointers.has(event.pointerId)) {
             return;
@@ -313,7 +309,7 @@ export function bindPointerAndWheel(viewport, zoom, { wheelNeedsModifier = false
         press.x = event.clientX;
         press.y = event.clientY;
     });
-    const endPress = (event, cancelled) => {
+    const endPress = (event) => {
         if (!pointers.has(event.pointerId)) {
             return;
         }
@@ -322,16 +318,12 @@ export function bindPointerAndWheel(viewport, zoom, { wheelNeedsModifier = false
             pinchDistance = 0;
         }
         if (press && event.pointerId === press.id) {
-            const tapped = !cancelled && !press.moved;
             press = null;
             viewport.classList.remove('is-panning');
-            if (tapped) {
-                onTap?.();
-            }
         }
     };
-    viewport.addEventListener('pointerup', (event) => endPress(event, false));
-    viewport.addEventListener('pointercancel', (event) => endPress(event, true));
+    viewport.addEventListener('pointerup', endPress);
+    viewport.addEventListener('pointercancel', endPress);
 }
 
 /**
