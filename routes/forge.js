@@ -7,10 +7,11 @@ import {
   savedKey,
   savedTtlSeconds,
 } from '../utils/aiSaved.js';
-import { saveDiagramToPage } from '../utils/confluencePage.js';
+import { editPageAdf, maxDiagramBytes, saveDiagramToPage } from '../utils/confluencePage.js';
 import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagramList.js';
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
+import { forgeMacroNode, insertNodeAfterText, isBeingEdited } from '../utils/pageInsert.js';
 import { fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
 import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../utils/mermaidAi.js';
 import {
@@ -310,6 +311,109 @@ export default function forgeRoutes(app, mermaidAPI) {
     }
   });
 
+  /**
+   * Save for this page: puts the diagram into the published page, just below the selected text.
+   * Body: { pageId, contentType?, selectedText?, code, title, previewSvg?, documentID? }.
+   * When the page can't take it (no edit permission, a blog post, an untitled page), the diagram
+   * is saved for /mermaid on the page instead, as before: { status, savedInstead: true }.
+   */
+  app.post('/forge/ai/insert', requireForgeInvocation, async (req, res) => {
+    try {
+      const { apiBaseUrl, userToken, payload } = req.forge;
+      const pageId = String(req.body?.pageId ?? '');
+      const entry = savedEntryFromBody(req.body);
+      if (!isPageId(pageId) || !entry) {
+        return res.status(400).json({ error: 'Missing page or diagram' });
+      }
+      const token = await userMcToken(req);
+      if (!token) {
+        return res.json({ status: 'signed-out' });
+      }
+      if (entry.documentID && (await isDraft(req, entry.documentID))) {
+        const kept = await keepDraft(req, token, entry);
+        if (kept.status !== 'saved') {
+          // The draft can't take the code: a new diagram is made from the code below.
+          delete entry.documentID;
+        }
+      }
+      const saveInstead = async (status) => {
+        await store.set(keyFor(req, pageId), entry, undefined, { ex: savedTtlSeconds });
+        return res.json({ status, savedInstead: true });
+      };
+      // Blog posts need their own scopes (a major version); they keep the /mermaid route.
+      if (req.body?.contentType && req.body.contentType !== 'page') {
+        return saveInstead('not-a-page');
+      }
+      // A live doc, or a page open in the editor: the editor keeps its own draft, so a new
+      // version saved through the API isn't shown there and its next save can overwrite it.
+      // Forge has no way to insert into an open editor, so /mermaid is the route there.
+      const editing = isBeingEdited(req.body);
+      console.info(
+        { subtype: req.body?.contentSubtype ?? null, location: req.body?.location ?? null, editing },
+        'ai insert: where the selection was made',
+      );
+      if (editing) {
+        return saveInstead('editing');
+      }
+
+      const prepared = await prepareSavedDiagram({ entry, baseURL: MC_BASE_URL, token });
+      if (prepared.status !== 'ready') {
+        return res.json({ status: prepared.status });
+      }
+      const { diagram } = prepared;
+      entry.documentID = diagram.documentID;
+      // Stored the way Sync stores it: base64 SVG in diagramCode.
+      const diagramCode = Buffer.from(diagram.svg, 'utf8').toString('base64');
+      if (diagramCode.length + diagram.code.length > maxDiagramBytes) {
+        return saveInstead('too-large');
+      }
+      // Design 20: Large (content width), captioned with the diagram title.
+      const config = {
+        documentID: diagram.documentID,
+        projectID: diagram.projectID,
+        major: diagram.major,
+        minor: diagram.minor,
+        caption: diagram.title || '',
+        diagramCode,
+        mcSourceCode: diagram.code,
+        mcDiagramType: diagram.code.trim().split(/\s/)[0] || 'unknown',
+        size: 'Large',
+        updatedAt: String(Date.now()),
+      };
+      const node = forgeMacroNode({
+        appId: payload?.app?.id,
+        environmentId: payload?.app?.environment?.id,
+        environmentType: payload?.app?.environment?.type,
+        config,
+      });
+      const selectedText = typeof req.body?.selectedText === 'string' ? req.body.selectedText : '';
+      const result = await editPageAdf({
+        apiBaseUrl,
+        userToken,
+        pageId,
+        message: 'Added a Mermaid diagram made with Mermaid AI',
+        // Checked on the page itself too: the dialog's URL doesn't always show the editor.
+        refuseWhileEditing: true,
+        edit: (adf) => {
+          insertNodeAfterText(adf, node, selectedText);
+          return 'changed';
+        },
+      });
+      if (result !== 'saved') {
+        return saveInstead(result);
+      }
+      // Inserted: an earlier "Open in editor" save of the same diagram is no longer needed.
+      const pending = await store.get(keyFor(req, pageId));
+      if (pending?.documentID === diagram.documentID) {
+        await store.del(keyFor(req, pageId));
+      }
+      return res.json({ status: 'inserted', documentID: diagram.documentID });
+    } catch (e) {
+      console.error({ err: e.message }, 'ai insert failed');
+      return res.status(500).json({ error: 'ai insert failed', details: e.message });
+    }
+  });
+
   // What /mermaid offers first on this page, if anything.
   app.get('/forge/ai/saved', requireForgeInvocation, async (req, res) => {
     try {
@@ -409,10 +513,17 @@ export default function forgeRoutes(app, mermaidAPI) {
       await store.set(keyFor(req, pageId), { ...entry, documentID: created.documentID }, undefined, {
         ex: savedTtlSeconds,
       });
+      const editUrl = mermaidChartEditUrl(MC_BASE_URL, created);
       return res.json({
         status: 'created',
         documentID: created.documentID,
-        editUrl: mermaidChartEditUrl(MC_BASE_URL, created),
+        projectID: created.projectID,
+        major: created.major,
+        minor: created.minor,
+        editUrl,
+        // For the editor inside the dialog (like /mermaid): pluginSource=confluence gives it the
+        // Save and Cancel that message the dialog.
+        editPath: `${editUrl.slice(MC_BASE_URL.length)}?pluginSource=confluence`,
       });
     } catch (e) {
       console.error({ err: e.message }, 'ai open in editor failed');
