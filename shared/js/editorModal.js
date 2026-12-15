@@ -15,3 +15,17 @@ export function editorModalConfig(config = {}) {
         Object.entries({ documentID, projectID, major, minor, caption, size }).filter(([, value]) => value != null),
     );
 }
+
+const isId = (value) => typeof value === 'string' && value !== '';
+
+/**
+ * "Open" in the insert command's search: the search page asks for the diagram to be shown
+ * in this same full-screen editor modal, as the insert dialog is too small for the editor.
+ * Returns the modal config for the diagram, or null when the message does not name one.
+ */
+export function openEditorConfig(data) {
+  if (!isId(data?.documentID) || !isId(data?.projectID)) {
+    return null;
+  }
+  return { documentID: data.documentID, projectID: data.projectID };
+}

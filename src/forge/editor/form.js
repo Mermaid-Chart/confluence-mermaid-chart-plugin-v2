@@ -1,12 +1,12 @@
 import { Fragment, h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import htm from 'htm';
-import { view } from '@forge/bridge';
+import { Modal, view } from '@forge/bridge';
 import { Diagram } from './diagram.js';
 import { remoteInvoke } from './remote.js';
 import { DiagramSearch } from './search.js';
-import { buildFrameUrl, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
-import { EDIT_FROM_PAGE_MODE } from '../../../shared/js/editorModal.js';
+import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
+import { EDIT_FROM_PAGE_MODE, openEditorConfig } from '../../../shared/js/editorModal.js';
 import { renderDiagram } from '../viewer/theme.js';
 import {
   compressForConfluence,
@@ -197,6 +197,36 @@ export function Form({ mcAccessToken, onLogout }) {
     }
   };
 
+  /**
+   * "Open" in the insert command's search: the diagram opens in the full-screen editor that
+   * "Edit" on the page uses, as this dialog is too small for it. Saving there inserts the
+   * diagram through this dialog; closing it without saving returns to the search.
+   */
+  const openInFullEditor = (config) => {
+    if (!config) {
+      return;
+    }
+    new Modal({
+      resource: 'editor',
+      size: 'fullscreen',
+      // Escape is for the editor (closing its menus), not for leaving it.
+      closeOnEscape: false,
+      closeOnOverlayClick: false,
+      context: { mode: EDIT_FROM_PAGE_MODE, config },
+      onClose: (payload) => {
+        if (payload?.saved) {
+          view.submit({ config: payload.config }).catch((error) => {
+            console.error({ err: error.message }, 'Inserting the diagram from the full editor failed');
+          });
+        }
+      },
+    })
+      .open()
+      .catch((error) => {
+        console.error({ err: error.message }, 'Opening the full editor failed');
+      });
+  };
+
   const onOpenFrame = (url) => {
     setIframeURL(url);
   };
@@ -247,11 +277,7 @@ export function Form({ mcAccessToken, onLogout }) {
       setInitialized(true);
 
       if (params.documentID) {
-        setIframeURL(
-          buildUrl(
-            `/app/projects/${params.projectID}/diagrams/${params.documentID}/version/v${params.major}.${params.minor}/edit?pluginSource=confluence`,
-          ),
-        );
+        setIframeURL(buildUrl(editorPath(params)));
       }
     })().catch((e) => {
       console.error({ err: e.message }, 'Failed to load macro config');
@@ -274,6 +300,11 @@ export function Form({ mcAccessToken, onLogout }) {
       ) {
         setIframeURL('');
         view.close();
+        return;
+      }
+
+      if (messageType === 'mermaid-chart-confluence-back' && action === 'openEditor') {
+        openInFullEditor(openEditorConfig(e.data.data));
         return;
       }
 
@@ -406,11 +437,7 @@ export function Form({ mcAccessToken, onLogout }) {
       setData(merged);
       setSearchState({ busy: false, error: '' });
       setShowSearch(false);
-      setIframeURL(
-        buildUrl(
-          `/app/projects/${diagram.projectID}/diagrams/${diagram.documentID}/version/v${diagram.major}.${diagram.minor}/edit?pluginSource=confluence`,
-        ),
-      );
+      setIframeURL(buildUrl(editorPath(diagram)));
     } catch (e) {
       console.error({ err: e.message }, 'opening diagram failed');
       setSearchState({ busy: false, error: "Couldn't open the diagram. Please try again." });

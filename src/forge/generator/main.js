@@ -2,8 +2,10 @@
  * "Create Mermaid diagram" dialog (design 05), opened from the menu on text selected in a
  * published page. Mermaid AI drafts a diagram from the selection straight away (as a draft
  * diagram in the user's Mermaid Chart account); the prompt box (with the selection attached as
- * context) continues the same Mermaid AI chat. "Save for this page" keeps it for the
- * /mermaid command on this page (design 18–20): Forge apps can't insert at a selection.
+ * context) continues the same Mermaid AI chat. "Save for this page" puts it into the published
+ * page just below the selected text; when the page can't take it, it is kept for the /mermaid
+ * command on this page instead (design 18–20). The preview zooms and pans like the diagram on
+ * the page (../viewer/panZoom.js).
  */
 import { h, render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -13,9 +15,11 @@ import mermaid from 'mermaid';
 import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
 import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
 import { diagramTypeLabel } from '../../../utils/aiPrompt.js';
-import { SvgInlinePreview } from '../editor/diagram.js';
+import { sanitizeSvgRoot } from '../../../shared/js/imageUtils.js';
 import { remoteInvoke } from '../editor/remote.js';
+import { buildFrameUrl } from '../../../utils/frameUrl.js';
 import { signIn } from '../viewer/sync.js';
+import { STEP, bindPointerAndWheel, bindZoomKeys, createZoomController } from '../viewer/panZoom.js';
 import '../../../shared/css/general.css';
 import './generator.css';
 
@@ -33,6 +37,16 @@ mermaid.initialize({
 });
 
 const html = htm.bind(h);
+
+/** Why the diagram went to /mermaid instead of into the page, by /forge/ai/insert's status. */
+const SAVED_INSTEAD_MESSAGES = {
+  'no-page-access': "You can't edit this page, so the diagram is saved for it instead.",
+  'untitled-page': 'This page has no title, so the diagram is saved for it instead.',
+  'not-a-page': 'Diagrams are added to blog posts with /mermaid.',
+  editing:
+    "Apps can't add to a page while it's open for editing. Type /mermaid where you want it: this diagram is first in the list.",
+  'too-large': 'The diagram is too large to add here directly.',
+};
 
 const OPEN_MESSAGES = {
   'no-project': 'Your Mermaid Chart account has no project to save the diagram in.',
@@ -104,14 +118,17 @@ const Icon = ({ name, box = 20, cls = '' }) =>
  */
 const MODAL_SIZES = [{ width: '660px', height: '620px' }, 'large'];
 
-/** What the dialog needs from the menu click: the selection and the page. */
+/** What the dialog needs from the menu click: the selection, the page and where it is open. */
 const selectionContext = (ctx) => {
   const source = ctx?.extension?.modal || ctx?.extension || {};
-  return { selectedText: source.selectedText || '', content: source.content || null };
+  return {
+    selectedText: source.selectedText || '',
+    content: source.content || null,
+    location: source.location || '',
+  };
 };
 
-async function openInModal(ctx) {
-  const context = selectionContext(ctx);
+async function openInModal(context) {
   for (const size of MODAL_SIZES) {
     try {
       await new Modal({
@@ -129,6 +146,143 @@ async function openInModal(ctx) {
     }
   }
   return false;
+}
+
+/** Mermaid source rather than an image (the editor may send either as diagramCode). */
+const looksLikeMermaid = (value) =>
+  typeof value === 'string' && value.trim() !== '' && !/^(data:|<svg|<\?xml|[A-Za-z0-9+/=]{200,}$)/.test(value.trim());
+
+/**
+ * The Mermaid Chart editor in the full-screen modal. Its Save, Cancel and Back (from
+ * pluginSource=confluence) post a message here; any of them closes the modal, and the dialog
+ * reopens with the diagram as Mermaid Chart now has it.
+ */
+function EditorFrame({ url, document: doc }) {
+  const frameRef = useRef();
+  useEffect(() => {
+    const onMessage = (event) => {
+      // Only the editor frame opened here may close it.
+      if (!frameRef.current || event.source !== frameRef.current.contentWindow) {
+        return;
+      }
+      const data = event.data;
+      if (!data || typeof data !== 'object') {
+        return;
+      }
+      const back = data.type === 'mermaid-chart-confluence-back' && data.action === 'navigateBack';
+      if (data.action === 'save') {
+        // The saved diagram's code and title travel back, so the dialog draws it at once.
+        const saved = data.data || {};
+        const code =
+          (typeof saved.mcSourceCode === 'string' && saved.mcSourceCode.trim()) ||
+          (looksLikeMermaid(saved.diagramCode) ? saved.diagramCode.trim() : '');
+        view.close({ action: 'save', code, title: typeof saved.caption === 'string' ? saved.caption : '' });
+      } else if (back || data.action === 'cancel' || data.action === 'logout') {
+        view.close({ action: 'cancel' });
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+  return html`<iframe ref=${frameRef} class="gen-editor-frame" src=${url} name=${JSON.stringify({ document: doc })} />`;
+}
+
+const zoomIcon = (paths) =>
+  html`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" dangerouslySetInnerHTML=${{ __html: paths }} />`;
+
+/**
+ * The preview with zoom and pan, like the diagram on the page: − / % / + (the % fits it again),
+ * wheel or pinch to zoom, drag to pan, and + / - / 0 / arrow keys once it has focus. A new
+ * diagram (a regenerated one, or code edits) is fitted again.
+ */
+function ZoomPreview({ svgMarkup }) {
+  const viewportRef = useRef();
+  const stageRef = useRef();
+  const readoutRef = useRef();
+  const zoomRef = useRef(null);
+  const [fitted, setFitted] = useState(true);
+
+  // Input is bound once; it reaches the controller of the diagram shown now.
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const current = {
+      zoomBy: (...args) => zoomRef.current?.zoomBy(...args),
+      panBy: (...args) => zoomRef.current?.panBy(...args),
+      reset: () => zoomRef.current?.reset(),
+      isFitted: () => zoomRef.current?.isFitted() ?? true,
+    };
+    // No page scrolls behind the modal, so a plain wheel zooms.
+    bindPointerAndWheel(viewport, current);
+    bindZoomKeys(viewport, current);
+    // Show code splits the canvas: keep a fitted diagram fitted.
+    const observer = new ResizeObserver(() => zoomRef.current?.onResize());
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    stage.replaceChildren();
+    const doc = new DOMParser().parseFromString(svgMarkup || '', 'image/svg+xml');
+    const root = doc.querySelector('parsererror') ? null : doc.documentElement;
+    const safe = root && String(root.localName).toLowerCase() === 'svg' ? sanitizeSvgRoot(root) : null;
+    if (!safe) {
+      zoomRef.current = null;
+      return;
+    }
+    const svg = document.importNode(safe, true);
+    stage.appendChild(svg);
+    const diagram = { svg, img: null };
+    if (zoomRef.current) {
+      zoomRef.current.setDiagram(diagram);
+    } else {
+      zoomRef.current = createZoomController({
+        viewport: viewportRef.current,
+        stage,
+        diagram,
+        readout: readoutRef.current,
+        // The top is kept clear for the type and Show code chips.
+        insets: { top: 52, right: 16, bottom: 16, left: 16 },
+        // Small diagrams are not blown up past their own size when fitted.
+        keepOwnMaxWidth: true,
+        onChange: (state) => setFitted(state.fitMode),
+      });
+    }
+    zoomRef.current.fit();
+  }, [svgMarkup]);
+
+  const zoom = (action) => () => zoomRef.current && action(zoomRef.current);
+
+  return html`
+    <div class=${fitted ? 'gen-zoom is-fitted' : 'gen-zoom'}>
+      <div
+        class="gen-zoom-viewport"
+        ref=${viewportRef}
+        tabindex="0"
+        role="group"
+        aria-label="Diagram preview. Drag to move it, scroll to zoom."
+      >
+        <div class="gen-zoom-stage" ref=${stageRef} />
+      </div>
+      <div class="gen-zoom-bar" role="toolbar" aria-label="Zoom">
+        <button type="button" class="gen-zoom-btn" aria-label="Zoom out" title="Zoom out (−)" onClick=${zoom((z) => z.zoomBy(1 / STEP))}>
+          ${zoomIcon('<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14M5 7h4"/>')}
+        </button>
+        <button
+          type="button"
+          class="gen-zoom-btn gen-zoom-readout"
+          ref=${readoutRef}
+          title="Fit the diagram"
+          aria-label="Zoom level. Click to fit the diagram."
+          onClick=${zoom((z) => z.fit())}
+        >100%</button>
+        <button type="button" class="gen-zoom-btn" aria-label="Zoom in" title="Zoom in (+)" onClick=${zoom((z) => z.zoomBy(STEP))}>
+          ${zoomIcon('<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14M5 7h4M7 5v4"/>')}
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function Launcher() {
@@ -167,6 +321,10 @@ function App({ initialContext, inModal }) {
 
   const words = countWords(selection);
   const pageId = context?.content?.id;
+  const contentType = context?.content?.type;
+  // A live doc, or a page open in the editor: see /forge/ai/insert.
+  const contentSubtype = context?.content?.subtype || '';
+  const location = context?.location || '';
 
   const draw = async (code, title) => {
     const result = await renderMermaid(code);
@@ -269,8 +427,8 @@ function App({ initialContext, inModal }) {
   useEffect(() => {
     Promise.resolve(initialContext)
       .then((ctx) => {
-        const { selectedText, content } = selectionContext(ctx);
-        setContext({ content });
+        const { selectedText, content, location } = selectionContext(ctx);
+        setContext({ content, location });
         const text = selectedText;
         setSelection(text);
         if (text.trim()) {
@@ -294,8 +452,10 @@ function App({ initialContext, inModal }) {
       return;
     }
     const current = phase === 'ready' && diagram.code ? diagram.code : '';
-    if (await generate({ text, request, current })) {
-      setPrompt('');
+    // Cleared straight away so it's clear the prompt was sent; back in the box if it failed.
+    setPrompt('');
+    if (!(await generate({ text, request, current }))) {
+      setPrompt((typed) => typed || request);
     }
   };
 
@@ -326,26 +486,60 @@ function App({ initialContext, inModal }) {
     ...(documentRef.current ? { documentID: documentRef.current } : {}),
   });
 
-  const saveForPage = async (afterSignIn = false) => {
+  /** Puts the diagram into the page below the selected text, then reloads the page to show it. */
+  /**
+   * @param {{ code: string, title: string, previewSvg: string } | null} [diagramNow] the diagram to
+   *   add when it was just drawn (after the editor's Save), as state isn't updated yet
+   */
+  const saveForPage = async (diagramNow = null, afterSignIn = false) => {
     setBusy('saving');
     setNote({ text: '', error: false });
     try {
-      const saved = await remoteInvoke('/forge/ai/saved', { method: 'POST', body: body() });
-      if (saved?.status === 'signed-out' && !afterSignIn) {
+      const result = await remoteInvoke('/forge/ai/insert', {
+        method: 'POST',
+        body: {
+          ...body(),
+          ...(diagramNow || {}),
+          contentType,
+          contentSubtype,
+          location,
+          selectedText: attached ? selection : '',
+        },
+      });
+      if (result?.status === 'signed-out' && !afterSignIn) {
         setNote({ text: 'Finish signing in to Mermaid Chart in the new tab…', error: false });
         await signIn();
-        return saveForPage(true);
+        return saveForPage(diagramNow, true);
       }
-      keptRef.current = true;
-      showFlag({
-        id: `mermaid-saved-${Date.now()}`,
-        title: 'Saved for this page. Type /mermaid to add it.',
-        type: 'success',
-        isAutoDismiss: true,
-      });
-      view.close();
+      if (result?.status === 'inserted') {
+        keptRef.current = true;
+        showFlag({
+          id: `mermaid-inserted-${Date.now()}`,
+          title: 'Diagram added to the page.',
+          type: 'success',
+          isAutoDismiss: true,
+        });
+        // The published page shows the new version only after a reload.
+        router.reload();
+        view.close();
+        return;
+      }
+      if (result?.savedInstead) {
+        keptRef.current = true;
+        showFlag({
+          id: `mermaid-saved-${Date.now()}`,
+          title: 'Saved for this page. Type /mermaid to add it.',
+          description: SAVED_INSTEAD_MESSAGES[result.status] ?? "The diagram couldn't be added to the page directly.",
+          type: 'info',
+          isAutoDismiss: true,
+        });
+        view.close();
+        return;
+      }
+      setNote({ text: OPEN_MESSAGES[result?.status] ?? "Couldn't add the diagram to the page.", error: true });
+      setBusy('');
     } catch (e) {
-      setNote({ text: `Couldn't save the diagram. ${e.message || ''}`.trim(), error: true });
+      setNote({ text: `Couldn't add the diagram to the page. ${e.message || ''}`.trim(), error: true });
       setBusy('');
     }
   };
@@ -353,6 +547,39 @@ function App({ initialContext, inModal }) {
   const copyCode = async () => {
     const ok = await copyText(diagram.code);
     setNote(ok ? { text: 'Code copied.', error: false } : { text: "Couldn't copy. Open Show code and copy it from there.", error: true });
+  };
+
+  /**
+   * Back from the Mermaid Chart editor. Cancel: nothing changed. Save: the editor's code is drawn
+   * at once; only when it sent none is the diagram read back from Mermaid Chart.
+   */
+  const refreshAfterEditor = async (payload, documentID, fallback) => {
+    // No payload at all (the close message didn't come through): read it back to be safe.
+    if (payload && payload.action !== 'save') {
+      return;
+    }
+    const title = payload?.title?.trim() || fallback.title;
+    let code = payload?.code;
+    if (!code) {
+      setPhase('generating');
+      try {
+        const latest = await remoteInvoke(`/forge/diagrams/use?documentID=${encodeURIComponent(documentID)}`, {
+          method: 'POST',
+        });
+        code = latest?.status === 'ready' ? latest.diagram?.code : '';
+      } catch (e) {
+        console.error({ err: e.message }, 'reading the edited diagram failed');
+      }
+    }
+    const finalCode = code || fallback.code;
+    const result = await draw(finalCode, title);
+    setPhase(result.error ? 'failed' : 'ready');
+    setFailure(result.error ? 'The diagram has a syntax error. Fix it under Show code.' : '');
+    if (result.error) {
+      return;
+    }
+    // Save diagram in the editor adds it to the page straight away, like Save for this page.
+    saveForPage({ code: finalCode, title, previewSvg: result.svg });
   };
 
   const openInEditor = async (afterSignIn = false) => {
@@ -371,6 +598,35 @@ function App({ initialContext, inModal }) {
       }
       keptRef.current = true;
       rememberDocument(result.documentID);
+      // The editor full screen in this tab, over this dialog, like /mermaid. If Confluence won't
+      // open it (or the editor can't be signed in), a new tab as before.
+      const init = result.editPath ? await remoteInvoke('/forge/editor-init').catch(() => null) : null;
+      if (init?.mcAccessToken && init.MC_BASE_URL) {
+        const { code, title } = diagram;
+        try {
+          await new Modal({
+            size: 'fullscreen',
+            context: {
+              mode: 'mc-editor',
+              url: buildFrameUrl(init.MC_BASE_URL, init.mcAccessToken, result.editPath),
+              document: {
+                documentID: result.documentID,
+                projectID: result.projectID,
+                major: result.major,
+                minor: result.minor,
+                caption: title || '',
+                size: 'Large',
+              },
+            },
+            closeOnEscape: false,
+            closeOnOverlayClick: false,
+            onClose: (payload) => refreshAfterEditor(payload, result.documentID, { code, title }),
+          }).open();
+          return;
+        } catch (e) {
+          console.error({ err: e.message }, 'opening the editor over the dialog failed; using a new tab');
+        }
+      }
       router.open(result.editUrl);
       setNote({ text: 'Opened in Mermaid Chart and saved for this page. Type /mermaid to add it with your edits.', error: false });
     } catch (e) {
@@ -420,9 +676,10 @@ function App({ initialContext, inModal }) {
           ${generating &&
           html`<div class="gen-canvas-center">
             <img src="./spinner.svg" alt="" class="gen-spinner" />
-            <p>Drawing your diagram…</p>
+            <p>${lastRequestRef.current?.current ? 'Updating your diagram…' : 'Drawing your diagram…'}</p>
+            ${lastRequestRef.current?.request && html`<p class="gen-sent-prompt">“${lastRequestRef.current.request}”</p>`}
           </div>`}
-          ${!generating && diagram.svg && html`<div class="gen-preview"><${SvgInlinePreview} svgMarkup=${diagram.svg} /></div>`}
+          ${!generating && diagram.svg && html`<${ZoomPreview} svgMarkup=${diagram.svg} />`}
           ${phase === 'failed' &&
           blocked.reason === 'signin' &&
           html`<div class="gen-blocked" role="alert">
@@ -528,7 +785,7 @@ function App({ initialContext, inModal }) {
       <footer class="gen-footer">
         <div class="gen-actions">
           <button type="button" class="gen-btn gen-primary" disabled=${!savable} onClick=${() => saveForPage()}>
-            <span>${busy === 'saving' ? 'Saving…' : 'Save for this page'}</span>
+            <span>${busy === 'saving' ? 'Adding…' : 'Save for this page'}</span>
           </button>
           <button type="button" class="gen-btn gen-secondary" disabled=${!diagram.code || !!busy} onClick=${copyCode}>
             <span>Copy code</span>
@@ -539,7 +796,7 @@ function App({ initialContext, inModal }) {
         </div>
         ${note.text
           ? html`<p class=${note.error ? 'gen-note gen-note-error' : 'gen-note'} role="status">${note.text}</p>`
-          : html`<p class="gen-note">Then type <strong>/mermaid</strong> on the page: this diagram is first in the list.</p>`}
+          : html`<p class="gen-note">Adds the diagram to the page, below the text you selected.</p>`}
       </footer>
     </div>
   `;
@@ -549,12 +806,17 @@ const root = document.getElementById('generator-content');
 view
   .getContext()
   .then(async (ctx) => {
-    if (ctx?.extension?.modal) {
+    const modal = ctx?.extension?.modal;
+    if (modal?.mode === 'mc-editor') {
+      render(html`<${EditorFrame} url=${modal.url} document=${modal.document} />`, root);
+      return;
+    }
+    if (modal) {
       render(html`<${App} initialContext=${ctx} inModal=${true} />`, root);
       return;
     }
     render(html`<${Launcher} />`, root);
-    if (!(await openInModal(ctx))) {
+    if (!(await openInModal(selectionContext(ctx)))) {
       render(html`<${App} initialContext=${ctx} inModal=${false} />`, root);
     }
   })

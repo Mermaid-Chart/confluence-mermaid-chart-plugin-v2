@@ -16,3 +16,13 @@ export function pickerPath(moduleKey) {
 export function buildFrameUrl(baseUrl, token, pathname) {
   return `${baseUrl}/oauth/frame/?token=${encodeURIComponent(token)}&redirect=${encodeURIComponent(pathname)}`;
 }
+
+/**
+ * The Mermaid Chart editor for a diagram: the version saved in the macro, or the latest
+ * version for a diagram picked from search, which names none.
+ */
+export function editorPath({ projectID, documentID, major, minor }) {
+  const diagram = `/app/projects/${projectID}/diagrams/${documentID}`;
+  const version = major != null && minor != null ? `/version/v${major}.${minor}` : '';
+  return `${diagram}${version}/edit?pluginSource=confluence`;
+}

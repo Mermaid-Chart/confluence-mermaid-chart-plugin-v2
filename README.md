@@ -40,6 +40,7 @@ Remote routes:
 | `POST /forge/ai/generate` | Mermaid AI draws or updates the diagram (chat on a draft diagram in the user's account). |
 | `POST /forge/ai/repair` | Mermaid AI fixes code Mermaid could not parse. |
 | `POST /forge/ai/discard` | Deletes the dialog's draft when it is closed without keeping the diagram. |
+| `POST /forge/ai/insert` | Puts an AI-generated diagram into the published page below the selected text; saves it for `/mermaid` instead when the page can't take it. |
 | `POST /forge/ai/saved` | Saves an AI-generated diagram for this page and user (Redis, 7 days). |
 | `GET /forge/ai/saved?pageId=` | The diagram saved for this page, if any, listed first in the Insert search. |
 | `POST /forge/ai/saved/use?pageId=` | Turns the saved diagram into macro config (creates it in Mermaid Chart if needed) and clears it. |
@@ -59,7 +60,10 @@ Selected text ─ dialog (Custom UI, design 05)
   ├─ mermaid.parse/render           → preview; on a parse error one POST /forge/ai/repair
   │                                    (/rest-api/openai/repair)
   ├─ × Close                        → POST /forge/ai/discard deletes the unkept draft
-  ├─ Save for this page             → POST /forge/ai/saved (Redis, per site + page + user, 7 days)
+  ├─ Save for this page             → POST /forge/ai/insert: a new macro below the block holding the
+  │                                    selection (end of page if not found), then the page reloads;
+  │                                    no edit access, blog post, untitled page or too large → saved
+  │                                    for /mermaid instead (Redis, per site + page + user, 7 days)
   ├─ Copy code
   └─ Open in editor                 → POST /forge/ai/open-in-editor: the draft becomes the diagram,
                                        saved for the page, opened in the Mermaid Chart editor
@@ -71,7 +75,8 @@ Selected text ─ dialog (Custom UI, design 05)
   └─ no diagrams    → "No diagrams yet" with Create Mermaid diagram (19c)
 ```
 
-- The dialog does not write into the page: Forge apps can't insert at a selection, so the design saves the diagram and `/mermaid` inserts it where the user types.
+- Save for this page writes a new version of the published page (as the user, like Sync), with the macro after the top-level block that holds the selected text (`utils/pageInsert.js`). Forge can't insert at the exact selection, and blog posts would need extra scopes, so those keep the `/mermaid` route.
+- The preview zooms and pans like the diagram on the page (`src/forge/viewer/panZoom.js`).
 - Forge can't add a per-page entry to the slash menu or hide a macro, so the saved diagram is the first search result in **Insert Mermaid diagram**, and 19c is an empty state inside that search.
 - Icons are the Figma exports in `public/design-icons/`, copied into the editor and generator bundles.
 - Confluence sizes and places the menu's inline dialog itself (small, and off screen for text low on the page), so the inline dialog only opens the dialog in a centred Forge modal (660×620, or `large` if custom sizes are refused). If no modal can open, the dialog shows in the inline dialog. The modal closes only with ×, so unkept drafts are deleted.

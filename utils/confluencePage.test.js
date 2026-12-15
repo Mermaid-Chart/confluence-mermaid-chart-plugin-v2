@@ -254,3 +254,54 @@ describe('editPageAdf', () => {
     assert.equal(puts.length, 0);
   });
 });
+
+describe('editPageAdf refuseWhileEditing', () => {
+  /** Serves the page, and on get-draft=true the given draft (or a 404 without one). */
+  function withDraft(page, draft) {
+    const puts = [];
+    const fetchImpl = async (url, options = {}) => {
+      if (options.method === 'PUT') {
+        puts.push(url);
+        return { ok: true, status: 200 };
+      }
+      if (url.includes('get-draft=true')) {
+        return draft ? { ok: true, status: 200, json: async () => draft } : { ok: false, status: 404 };
+      }
+      return { ok: true, status: 200, json: async () => page };
+    };
+    return { fetchImpl, puts };
+  }
+  const edit = (fetchImpl) =>
+    editPageAdf({
+      apiBaseUrl,
+      userToken: 'user-token',
+      pageId: '123',
+      message: 'test',
+      refuseWhileEditing: true,
+      edit: () => 'changed',
+      fetchImpl,
+    });
+
+  it('saves a published page whose draft matches it, or that has no draft', async () => {
+    const page = pageWith();
+    for (const draft of [{ ...page, status: 'draft' }, null]) {
+      const { fetchImpl, puts } = withDraft(page, draft);
+      assert.equal(await edit(fetchImpl), 'saved');
+      assert.equal(puts.length, 1);
+    }
+  });
+
+  it('leaves a page with unpublished changes alone', async () => {
+    const page = pageWith();
+    const draft = { ...pageWith(forgeMacro(otherID)), status: 'draft' };
+    const { fetchImpl, puts } = withDraft(page, draft);
+    assert.equal(await edit(fetchImpl), 'editing');
+    assert.equal(puts.length, 0);
+  });
+
+  it('leaves a live doc alone', async () => {
+    const { fetchImpl, puts } = withDraft({ ...pageWith(), subtype: 'live' }, null);
+    assert.equal(await edit(fetchImpl), 'editing');
+    assert.equal(puts.length, 0);
+  });
+});
