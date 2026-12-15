@@ -36,12 +36,31 @@ async function failureStatus(response) {
 }
 
 /**
+ * The user's editor theme in Mermaid Chart, which the editor draws with when the diagram sets none.
+ * '' when it can't be read: the plugin then uses the diagram type's default, as the editor does.
+ */
+async function fetchUserTheme(baseURL, headers, fetchImpl) {
+  try {
+    const response = await fetchImpl(`${baseURL}/rest-api/users/me`, { headers });
+    const theme = response.ok ? (await response.json())?.mermaidTheme : '';
+    // Only a theme name goes on to Mermaid.
+    return typeof theme === 'string' && /^[\w-]+$/.test(theme) ? theme : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Everything the plugin needs to draw the diagram itself as Mermaid Chart's editor does: the code,
+ * the places of nodes moved by hand (`positions`) and the user's theme. Nothing is rendered here.
+ * `since`: Mermaid Chart's last-saved time stored on the page. When the diagram still has it, the
+ * answer is 'unchanged'.
  * @returns {Promise<
- *   | { status: 'synced', code: string, svg: string }
- *   | { status: 'deleted' | 'no-access' | 'unavailable' | 'signed-out' | 'error' }
+ *   | { status: 'synced', code: string, mcUpdatedAt: string, positions?: object, theme: string }
+ *   | { status: 'unchanged' | 'deleted' | 'no-access' | 'unavailable' | 'signed-out' | 'error' }
  * >}
  */
-export async function fetchLatestDiagram({ baseURL, token, documentID, fetchImpl = fetch }) {
+export async function fetchLatestDiagram({ baseURL, token, documentID, since = '', fetchImpl = fetch }) {
   if (!uuidPattern.test(documentID ?? '')) {
     return { status: 'error' };
   }
@@ -53,29 +72,19 @@ export async function fetchLatestDiagram({ baseURL, token, documentID, fetchImpl
   if (!documentResponse.ok) {
     return { status: await failureStatus(documentResponse) };
   }
-  const { code } = await documentResponse.json();
+  const { code, updatedAt, positions } = await documentResponse.json();
   if (typeof code !== 'string' || !code.trim()) {
     return { status: 'error' };
   }
-
-  // mermaidchart.com/raw 301s to mermaid.ai, and fetch drops the token on a redirect to another
-  // host, so follow it here, sending the token only to Mermaid Chart's own hosts.
-  const svgHeaders = { Authorization: headers.Authorization };
-  // type=editor draws it as the editor saves it (the user's theme, the diagram's own look and
-  // layout), not with /raw's default neo look.
-  let svgResponse = await fetchImpl(`${baseURL}/raw/${documentID}?theme=light&format=svg&type=editor`, {
-    headers: svgHeaders,
-    redirect: 'manual',
-  });
-  const location = svgResponse.status >= 300 && svgResponse.headers?.get('location');
-  if (location) {
-    const target = new URL(location, baseURL);
-    if (target.protocol === 'https:' && /(^|\.)(mermaidchart\.com|mermaid\.ai)$/.test(target.hostname)) {
-      svgResponse = await fetchImpl(target.href, { headers: svgHeaders });
-    }
+  const mcUpdatedAt = typeof updatedAt === 'string' ? updatedAt : '';
+  if (since && mcUpdatedAt === since) {
+    return { status: 'unchanged' };
   }
-  if (!svgResponse.ok) {
-    return { status: 'error' };
-  }
-  return { status: 'synced', code, svg: await svgResponse.text() };
+  return {
+    status: 'synced',
+    code,
+    mcUpdatedAt,
+    ...(positions && typeof positions === 'object' && { positions }),
+    theme: await fetchUserTheme(baseURL, headers, fetchImpl),
+  };
 }

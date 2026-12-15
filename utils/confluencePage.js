@@ -1,12 +1,21 @@
 /**
- * Saves a synced diagram into the Confluence page that shows it, using the
- * signed-in user's app token, so the page keeps the new version after a reload.
+ * Saves into the Confluence page that shows the diagram (a synced diagram, or its settings), so the
+ * page keeps it after a reload. The backend calls it with the signed-in user's app token; the
+ * viewer calls it with @forge/bridge's requestConfluence as `fetchImpl` (relative URLs, no token:
+ * Forge signs those calls as the user).
  */
 
-import { applyDiagramToAdf } from '../shared/js/macroAdf.js';
+import { utf8ToBase64 } from '../shared/js/imageUtils.js';
+import { applyDiagramToAdf, applySettingsToAdf } from '../shared/js/macroAdf.js';
 
 // The macro config budget the editor keeps to (shared/js/imageUtils.js sizeConfig.maxRequestSize).
 export const maxDiagramBytes = 1048576;
+
+/** The SVG as the editor stores it (base64, in diagramCode), or null when it is over the budget. */
+export function encodeDiagram(svg, code) {
+  const diagramCode = utf8ToBase64(svg);
+  return diagramCode.length + code.length > maxDiagramBytes ? null : diagramCode;
+}
 
 /**
  * @returns {Promise<'saved' | 'unchanged' | 'not-on-page' | 'no-page-access' | 'untitled-page' | 'too-large' | 'error'>}
@@ -18,34 +27,48 @@ export async function saveDiagramToPage({
   documentID,
   code,
   svg,
+  mcUpdatedAt = '',
+  auto = false,
   fetchImpl = fetch,
   now = Date.now,
 }) {
-  // Stored the way the editor stores it: base64 SVG in diagramCode.
-  const diagramCode = Buffer.from(svg, 'utf8').toString('base64');
-  if (diagramCode.length + code.length > maxDiagramBytes) {
+  const diagramCode = encodeDiagram(svg, code);
+  if (!diagramCode) {
     return 'too-large';
   }
-
   return editPageAdf({
     apiBaseUrl,
     userToken,
     pageId,
     message: 'Synced Mermaid Chart diagram',
     fetchImpl,
-    edit: (adf) => {
-      const { matched, changed } = applyDiagramToAdf(adf, documentID, {
-        diagramCode,
-        mcSourceCode: code,
-        updatedAt: String(now()),
-      });
-      if (!matched) {
-        return 'not-on-page';
-      }
-      return changed ? 'changed' : 'unchanged';
-    },
+    edit: (adf) =>
+      editStatus(applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode: code, updatedAt: String(now()), mcUpdatedAt }, { auto })),
   });
 }
+
+/**
+ * Saves the diagram's settings (size, caption, auto-sync) into the macro they were opened from.
+ * @returns {Promise<'saved' | 'unchanged' | 'not-on-page' | 'no-page-access' | 'untitled-page' | 'error'>}
+ */
+export function saveSettingsToPage({ apiBaseUrl, userToken, pageId, localId, documentID, settings, fetchImpl = fetch }) {
+  return editPageAdf({
+    apiBaseUrl,
+    userToken,
+    pageId,
+    message: 'Changed Mermaid diagram settings',
+    fetchImpl,
+    edit: (adf) => editStatus(applySettingsToAdf(adf, { localId, documentID }, settings)),
+  });
+}
+
+/** The `edit` status for editPageAdf from what macroAdf matched and changed. */
+const editStatus = ({ matched, changed }) => {
+  if (!matched) {
+    return 'not-on-page';
+  }
+  return changed ? 'changed' : 'unchanged';
+};
 
 /**
  * Reads the published page (or blog post) as ADF, lets `edit` change it in place, and saves
@@ -73,9 +96,11 @@ export async function editPageAdf({
   }
   const collection = contentType === 'blogpost' ? 'blogposts' : 'pages';
   const pageUrl = `${apiBaseUrl}/wiki/api/v2/${collection}/${pageId}`;
-  const headers = { Accept: 'application/json', Authorization: `Bearer ${userToken}` };
+  const headers = { Accept: 'application/json', ...(userToken && { Authorization: `Bearer ${userToken}` }) };
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  // More tries cover someone publishing the page between our read and write, and the other diagrams
+  // on the page syncing on load at the same time.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     const pageResponse = await fetchImpl(`${pageUrl}?body-format=atlas_doc_format`, { headers });
     if (pageResponse.status === 403 || pageResponse.status === 404) {
       return 'no-page-access';

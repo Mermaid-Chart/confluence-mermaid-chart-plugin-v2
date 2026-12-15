@@ -7,7 +7,24 @@ const SYNC_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
 const EDIT = 'Edit this page and open the diagram';
 
 /** Shown in normal text; every other status is an error. */
-const INFO_STATUSES = new Set(['syncing', 'updated', 'unchanged']);
+const INFO_STATUSES = new Set(['syncing', 'updated', 'unchanged', 'unsaved']);
+
+/**
+ * Problems with the reader's own access, not with the diagram: the sync on page load only shows them
+ * on the button. Every other problem (deleted, too large) gets a message.
+ */
+const QUIET_STATUSES = new Set(['signed-out', 'no-access', 'unavailable', 'no-page-access', 'not-on-page', 'error']);
+
+/** The Sync button's hover text (and accessible name) for what the last sync found. */
+const BUTTON_STATES = {
+    idle: 'Sync with Mermaid Chart',
+    syncing: 'Syncing with Mermaid Chart…',
+    ok: 'Up to date with Mermaid Chart. Select to sync again.',
+    stale: 'This may not be the latest version. Select to sync with Mermaid Chart.',
+    unsaved: "Showing the latest version from Mermaid Chart. You can't save it to this page.",
+    error: "Couldn't sync this diagram. Select to try again.",
+    invalid: 'The latest version in Mermaid Chart has an error. Fix it there, then select to sync.',
+};
 
 /** One-line explanation when the diagram can't be synced. */
 function syncMessage(status) {
@@ -23,13 +40,15 @@ function syncMessage(status) {
         'untitled-page': 'Give this page a title and publish it, then sync.',
         'not-on-page': "This diagram isn't on the published page yet. Publish the page, then sync.",
         'too-large': `The latest version is too large to save here. ${EDIT} to save a smaller copy.`,
+        unsaved: 'Showing the latest version. You need permission to edit this page to save it.',
+        invalid: 'The latest version in Mermaid Chart has an error, so this page keeps the last working one. Fix it in Mermaid Chart, then sync.',
     };
     return messages[status] ?? "Couldn't sync this diagram. Please try again.";
 }
 
-/** The backend saves the latest diagram into the published page as a new version. */
-function syncOnPage(documentID, pageId) {
-    const query = new URLSearchParams({ documentID, pageId });
+/** The backend fetches the latest code (with what's needed to draw it) from Mermaid Chart. */
+function fetchLatest(documentID, since) {
+    const query = new URLSearchParams(since ? { documentID, since } : { documentID });
     return remoteInvoke(`/forge/sync?${query}`, { method: 'POST' });
 }
 
@@ -58,23 +77,32 @@ export async function signIn() {
 }
 
 /**
- * Adds a "Sync" button to the diagram of a published page. It fetches the diagram as it is
- * now in Mermaid Chart, saves it into the page and shows it in place. It is not offered while
- * the page is being edited: Confluence's editor bridge can't update this macro there.
+ * Adds a "Sync" button to the diagram. It fetches the diagram as it is now in Mermaid Chart, and
+ * `render` draws it, saves it (into the page, or the draft in the page editor) and shows it.
  * @param {{
- *   slot: HTMLElement, status: HTMLElement, documentID: string, pageId: string,
- *   render: (svg: string, code: string, updatedAt: string) => void,
+ *   slot: HTMLElement, status: HTMLElement, documentID: string, pageId: string, draft: boolean,
+ *   getSince: () => string,
+ *   render: (result: object, options: { auto: boolean }) => Promise<string>,
  * }} options
  *   `slot` takes the button (in the diagram's bar) and `status` the message (inlineView.js).
- *   `render` shows the new diagram with its Mermaid source and the time it was saved to the page.
- * @returns {{ sync: () => Promise<void> }} `sync` also runs after "Edit" saves in the Mermaid editor.
+ *   `getSince`: Mermaid Chart's last-saved time stored on the page (the page-load sync skips an
+ *   unchanged diagram). `render` takes the backend's `synced` answer and resolves to 'updated',
+ *   'unchanged', 'unsaved' (shown, but the reader can't edit the page), 'invalid' (the code has an
+ *   error: nothing saved) or another status of syncMessage.
+ * @returns {{ sync: (options?: { auto?: boolean }) => Promise<void> }} `auto`: the sync on page load,
+ *   which only reports the reader's own access problems on the button. `sync` also runs after "Edit"
+ *   saves in the Mermaid editor.
  */
-export function addSyncControl({ slot, status, documentID, pageId, render }) {
+export function addSyncControl({ slot, status, documentID, pageId, draft, getSince, render }) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'mc-bar-btn mc-sync';
-    button.title = 'Sync with Mermaid Chart';
-    button.setAttribute('aria-label', 'Sync');
+    const setState = (state) => {
+        button.dataset.state = state;
+        button.title = BUTTON_STATES[state];
+        button.setAttribute('aria-label', `Sync. ${BUTTON_STATES[state]}`);
+    };
+    setState('idle');
     button.innerHTML = SYNC_ICON;
 
     const notice = document.createElement('p');
@@ -133,36 +161,75 @@ export function addSyncControl({ slot, status, documentID, pageId, render }) {
         }
     };
 
-    async function sync() {
+    // A message goes away on the next click anywhere else; the button's dot keeps the state.
+    // `blur`: the click landed on the Confluence page, outside this frame.
+    const dismiss = (event) => {
+        const onNotice = event.target instanceof Node && notice.contains(event.target);
+        if (!notice.hidden && !button.disabled && !onNotice) {
+            showNotice('');
+        }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    window.addEventListener('blur', dismiss);
+
+    /** Shows what one sync found; returns the button state. */
+    async function settle(result, auto) {
+        let found = result?.status ?? 'error';
+        if (found === 'synced') {
+            found = await render(result, { auto });
+        }
+        if (found === 'updated') {
+            showNotice('updated');
+            return 'ok';
+        }
+        if (found === 'unchanged' || found === 'unsaved') {
+            if (!auto) {
+                showNotice(found);
+            }
+            return found === 'unsaved' ? 'unsaved' : 'ok';
+        }
+        if (!auto || !QUIET_STATUSES.has(found)) {
+            showNotice(found);
+        }
+        if (found === 'invalid') {
+            return 'invalid';
+        }
+        return QUIET_STATUSES.has(found) ? 'stale' : 'error';
+    }
+
+    async function sync({ auto = false } = {}) {
         if (button.disabled) {
             return;
         }
         button.disabled = true;
         button.classList.add('is-syncing');
-        showNotice('syncing');
-        markSyncing();
+        setState('syncing');
+        if (!auto) {
+            showNotice('syncing');
+        }
+        if (!draft) {
+            markSyncing();
+        }
+        let state = 'error';
         try {
-            const result = await syncOnPage(documentID, pageId);
-            // The reply reached this frame, so it shows the result itself.
+            const result = await fetchLatest(documentID, auto ? getSince() : '');
+            state = await settle(result, auto);
+            // The save finished in this frame, so it showed the result itself.
             takeRecentSync();
-            if (result?.status === 'synced' && typeof result.svg === 'string') {
-                // updatedAt is what the backend wrote into the page; an older backend doesn't send it.
-                render(result.svg, result.code, String(result.updatedAt ?? Date.now()));
-                showNotice('updated');
-            } else {
-                showNotice(result?.status ?? 'error');
-            }
         } catch (error) {
             takeRecentSync();
             console.error({ err: error.message }, 'Sync failed');
-            showNotice('error');
+            if (!auto) {
+                showNotice('error');
+            }
         } finally {
             button.disabled = false;
             button.classList.remove('is-syncing');
+            setState(state);
         }
     }
 
-    button.addEventListener('click', sync);
+    button.addEventListener('click', () => sync());
 
     // Confluence reloaded this frame after Sync saved the page.
     if (takeRecentSync()) {

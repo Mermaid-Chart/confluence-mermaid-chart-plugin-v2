@@ -7,7 +7,7 @@ import {
   savedKey,
   savedTtlSeconds,
 } from '../utils/aiSaved.js';
-import { editPageAdf, maxDiagramBytes, saveDiagramToPage } from '../utils/confluencePage.js';
+import { editPageAdf, maxDiagramBytes, saveSettingsToPage } from '../utils/confluencePage.js';
 import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagramList.js';
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
@@ -22,6 +22,8 @@ import {
 } from '../utils/mermaidChartDiagrams.js';
 
 const MC_BASE_URL = process.env.MC_BASE_URL || 'https://test.mermaidchart.com';
+// The Size choices in the Settings panel (shared/js/constatnts.js IMAGE_SIZES).
+const SETTINGS_SIZES = new Set(['Extra Small', 'Small', 'Medium', 'Large', 'Extra Large']);
 
 /**
  * Forge Remote routes, called from the Custom UI editor through invokeRemote.
@@ -98,8 +100,11 @@ export default function forgeRoutes(app, mermaidAPI) {
     }
   });
 
-  // Sync button on the diagram: fetches the diagram as it is now in Mermaid Chart with the
-  // signed-in user's token and saves it into the published page, so it stays after a reload.
+  // Sync on the diagram (the button, once on page load, and the editor's Save): what the plugin needs
+  // to draw the diagram as it is now in Mermaid Chart (code, positions, the user's theme), fetched
+  // with the signed-in user's token. `since` is Mermaid Chart's last-saved time stored on the page:
+  // when it still matches, the answer is 'unchanged'. The viewer draws the SVG and saves it into
+  // the page or the draft itself.
   app.post('/forge/sync', requireForgeInvocation, async (req, res) => {
     try {
       const { accountId, apiBaseUrl, userToken } = req.forge;
@@ -108,26 +113,40 @@ export default function forgeRoutes(app, mermaidAPI) {
         return res.json({ status: 'signed-out' });
       }
       const documentID = String(req.query.documentID ?? '');
-      const latest = await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID });
-      if (latest.status !== 'synced') {
-        return res.json(latest);
-      }
-      // The time written into the macro's updatedAt: the page shows it as "Updated …" straight away.
-      const updatedAt = Date.now();
-      const saved = await saveDiagramToPage({
-        apiBaseUrl,
-        userToken,
-        pageId: String(req.query.pageId ?? ''),
-        documentID,
-        code: latest.code,
-        svg: latest.svg,
-        now: () => updatedAt,
-      });
-      // 'unchanged' lets the button say the diagram is already up to date.
-      return res.json(saved === 'saved' ? { ...latest, updatedAt: String(updatedAt) } : { status: saved });
+      const since = String(req.query.since ?? '');
+      return res.json(await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since }));
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
       return res.status(500).json({ error: 'sync failed', details: e.message });
+    }
+  });
+
+  // The Settings panel on a published page: saves size, caption and auto-sync into this macro with
+  // the reader's Confluence token (no Mermaid Chart sign-in needed). In the page editor the viewer
+  // writes them into the draft itself.
+  app.post('/forge/settings', requireForgeInvocation, async (req, res) => {
+    try {
+      const { apiBaseUrl, userToken } = req.forge;
+      // editPageAdf sends no Authorization without a token (the viewer's requestConfluence case).
+      if (!userToken) {
+        return res.status(401).json({ error: 'Missing Confluence user token' });
+      }
+      const { size, caption = '', autoSync } = req.query;
+      if (!SETTINGS_SIZES.has(size) || typeof caption !== 'string' || caption.length > 500 || !['true', 'false'].includes(autoSync)) {
+        return res.status(400).json({ error: 'invalid settings' });
+      }
+      const saved = await saveSettingsToPage({
+        apiBaseUrl,
+        userToken,
+        pageId: String(req.query.pageId ?? ''),
+        localId: String(req.query.localId ?? ''),
+        documentID: String(req.query.documentID ?? ''),
+        settings: { size, caption, autoSync: autoSync === 'true' },
+      });
+      return res.json({ status: saved });
+    } catch (e) {
+      console.error({ err: e.message }, 'saving diagram settings failed');
+      return res.status(500).json({ error: 'saving settings failed', details: e.message });
     }
   });
 

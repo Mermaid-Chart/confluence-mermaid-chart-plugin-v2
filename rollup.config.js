@@ -48,10 +48,13 @@ const forgeViewer = {
 
 const forgeEditor = {
   input: 'src/forge/editor/main.js',
+  // Mermaid (drawing the diagram on Save) stays in lazy chunks, as in the viewer: the editor opens
+  // without downloading it.
   output: {
     format: 'es',
-    file: 'static/editor/editor.js',
-    inlineDynamicImports: true
+    dir: 'static/editor',
+    entryFileNames: 'editor.js',
+    chunkFileNames: 'chunks/[name]-[hash].js'
   },
   plugins: [
     copy({

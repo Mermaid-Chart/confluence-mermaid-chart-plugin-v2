@@ -5,18 +5,23 @@
 
 const extensionTypes = new Set(['extension', 'bodiedExtension', 'inlineExtension']);
 
+/** The diagram's "Auto-sync on page load" setting is off (saved as false; Confluence may hand it back as "false"). */
+export const isAutoSyncOff = (value) => String(value) === 'false';
+
 function differs(current, next) {
-  return current.diagramCode !== next.diagramCode || current.mcSourceCode !== next.mcSourceCode;
+  return Object.keys(next).some((key) => current[key] !== next[key]);
 }
 
 /**
  * Writes the diagram into every macro in `adf` linked to `documentID`; `adf` may be a whole
  * page or a single macro node. Forge macros keep their config in `guestParams`; macros saved
  * by the old Connect app keep it in `macroParams` as `{ value }` objects.
+ * `mcUpdatedAt` (Mermaid Chart's last-saved time) is stored so the next page load can skip an unchanged
+ * diagram. With `auto` (the page-load sync) macros whose auto-sync is off are left as they are.
  * @returns {{ matched: number, changed: number }}
  */
-export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, updatedAt }) {
-  const next = { diagramCode, mcSourceCode };
+export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, updatedAt, mcUpdatedAt }, { auto = false } = {}) {
+  const next = mcUpdatedAt ? { diagramCode, mcSourceCode, mcUpdatedAt } : { diagramCode, mcSourceCode };
   let matched = 0;
   let changed = 0;
 
@@ -29,7 +34,7 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
     const macroParams = parameters?.macroParams;
     if (guestParams?.documentID === documentID) {
       matched += 1;
-      if (differs(guestParams, next)) {
+      if (!(auto && isAutoSyncOff(guestParams.autoSync)) && differs(guestParams, next)) {
         Object.assign(guestParams, next, { updatedAt });
         changed += 1;
       }
@@ -38,8 +43,9 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
       const current = {
         diagramCode: macroParams.diagramCode?.value,
         mcSourceCode: macroParams.mcSourceCode?.value,
+        mcUpdatedAt: macroParams.mcUpdatedAt?.value,
       };
-      if (differs(current, next)) {
+      if (!(auto && isAutoSyncOff(macroParams.autoSync?.value)) && differs(current, next)) {
         for (const [key, value] of Object.entries({ ...next, updatedAt })) {
           macroParams[key] = { value };
         }
@@ -53,6 +59,54 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
 
   visit(adf);
   return { matched, changed };
+}
+
+/**
+ * Writes the diagram's settings (size, caption, auto-sync) into the macro they were opened from:
+ * the one whose localId is the frame's. Forge's frame localId can differ from the stored one
+ * (ECO-1681), so with no match every macro of the same diagram gets them.
+ * @returns {{ matched: number, changed: number }}
+ */
+export function applySettingsToAdf(adf, { localId, documentID }, settings) {
+  const macros = [];
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') {
+      return;
+    }
+    const parameters = extensionTypes.has(node.type) ? node.attrs?.parameters : undefined;
+    if (parameters?.guestParams || parameters?.macroParams) {
+      macros.push(node);
+    }
+    for (const child of Array.isArray(node.content) ? node.content : []) {
+      visit(child);
+    }
+  };
+  visit(adf);
+
+  const byLocalId = macros.filter(({ attrs }) => localId && (attrs.localId === localId || attrs.parameters.localId === localId));
+  const diagramOf = ({ guestParams, macroParams }) => guestParams?.documentID ?? macroParams?.documentID?.value;
+  const targets = byLocalId.length
+    ? byLocalId
+    : macros.filter(({ attrs }) => documentID && diagramOf(attrs.parameters) === documentID);
+
+  let changed = 0;
+  for (const { attrs } of targets) {
+    const { guestParams, macroParams } = attrs.parameters;
+    const stored = guestParams ?? Object.fromEntries(Object.keys(settings).map((key) => [key, macroParams[key]?.value]));
+    if (!differs(stored, settings)) {
+      continue;
+    }
+    changed += 1;
+    if (guestParams) {
+      Object.assign(guestParams, settings);
+    }
+    if (macroParams) {
+      for (const [key, value] of Object.entries(settings)) {
+        macroParams[key] = { value };
+      }
+    }
+  }
+  return { matched: targets.length, changed };
 }
 
 /**

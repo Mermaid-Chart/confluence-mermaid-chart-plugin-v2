@@ -6,7 +6,6 @@ import { createMermaidChartDiagram, mermaidChartEditUrl } from './mermaidChartDi
 const baseURL = 'https://mc.example.test';
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const json = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
-const svgResponse = (svg) => ({ ok: true, status: 200, text: async () => svg, headers: { get: () => null } });
 
 /** A fetch that answers "METHOD /path" from `answers` and records every call. */
 function fakeMermaidChart(answers) {
@@ -81,13 +80,12 @@ describe('createMermaidChartDiagram', () => {
 });
 
 describe('prepareSavedDiagram', () => {
-  it('creates a diagram from the saved code and returns its drawing', async () => {
+  it('creates a diagram from the saved code and returns its latest code', async () => {
     const { fetchImpl } = fakeMermaidChart({
       'GET /rest-api/projects': json(200, [{ id: 'p1' }]),
       [`POST /rest-api/projects/p1/documents`]: json(200, { documentID, projectID: 'p1', major: 0, minor: 1 }),
       [`PUT /rest-api/documents/${documentID}`]: json(200, {}),
       [`GET /rest-api/documents/${documentID}`]: json(200, { code: 'flowchart TD\n A-->B' }),
-      [`GET /raw/${documentID}`]: svgResponse('<svg id="d"/>'),
     });
     const result = await prepareSavedDiagram({
       entry: { code: 'flowchart TD\n A-->B', title: 'Flow' },
@@ -103,14 +101,12 @@ describe('prepareSavedDiagram', () => {
       minor: 1,
       title: 'Flow',
       code: 'flowchart TD\n A-->B',
-      svg: '<svg id="d"/>',
     });
   });
 
   it('reuses the diagram opened in the editor, with its latest code', async () => {
     const { calls, fetchImpl } = fakeMermaidChart({
       [`GET /rest-api/documents/${documentID}`]: json(200, { projectID: 'p9', major: 1, minor: 3, code: 'edited' }),
-      [`GET /raw/${documentID}`]: svgResponse('<svg/>'),
     });
     const result = await prepareSavedDiagram({
       entry: { code: 'original', title: 'Flow', documentID },
@@ -124,13 +120,12 @@ describe('prepareSavedDiagram', () => {
     assert.ok(!calls.some((call) => call.method === 'POST'));
   });
 
-  it('removes the diagram it created when Mermaid Chart cannot draw it', async () => {
+  it('removes the diagram it created when Mermaid Chart has no code for it', async () => {
     const { calls, fetchImpl } = fakeMermaidChart({
       'GET /rest-api/projects': json(200, [{ id: 'p1' }]),
       'POST /rest-api/projects/p1/documents': json(200, { documentID, projectID: 'p1' }),
       [`PUT /rest-api/documents/${documentID}`]: json(200, {}),
-      [`GET /rest-api/documents/${documentID}`]: json(200, { code: 'x' }),
-      [`GET /raw/${documentID}`]: json(500, {}),
+      [`GET /rest-api/documents/${documentID}`]: json(200, { code: '' }),
       [`DELETE /rest-api/documents/${documentID}`]: json(200, {}),
     });
     const result = await prepareSavedDiagram({ entry: { code: 'x', title: 'T' }, baseURL, token: 't', fetchImpl });

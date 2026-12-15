@@ -57,7 +57,7 @@ export function savedEntryFromBody(body, now = Date.now) {
  * Turns a saved diagram into macro config: reuses the Mermaid Chart diagram made by "Open in
  * editor" (with any edits made there since), or creates one from the saved code.
  * @returns {Promise<
- *   | { status: 'ready', diagram: { documentID, projectID, major, minor, title, code, svg } }
+ *   | { status: 'ready', diagram: { documentID, projectID, major, minor, title, code } }
  *   | { status: 'signed-out' | 'no-project' | 'limit-reached' | 'deleted' | 'no-access' | 'render-error' | 'error' }
  * >}
  */
@@ -103,7 +103,6 @@ export async function prepareSavedDiagram({ entry, baseURL, token, fetchImpl = f
       minor: ref.minor,
       title: entry.title,
       code: latest.code,
-      svg: latest.svg,
     },
   };
 }

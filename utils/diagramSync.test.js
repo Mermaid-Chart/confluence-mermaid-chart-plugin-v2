@@ -5,18 +5,17 @@ import { fetchLatestDiagram } from './diagramSync.js';
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const baseURL = 'https://mermaid.ai';
 
-/** A fetch that answers the document and the SVG requests from a small table. */
-function fakeFetch({ document, svg = { status: 200, body: '<svg></svg>' } }) {
+/** A fetch that answers the document and the user requests from a small table. */
+function fakeFetch({ document, user = { status: 200, body: { mermaidTheme: 'forest' } } }) {
   const calls = [];
   const respond = ({ status, body }) => ({
     ok: status >= 200 && status < 300,
     status,
     json: async () => body,
-    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
   });
   const fetchImpl = async (url, options) => {
     calls.push({ url, options });
-    return respond(url.includes('/raw/') ? svg : document);
+    return respond(url.endsWith('/rest-api/users/me') ? user : document);
   };
   return { fetchImpl, calls };
 }
@@ -24,21 +23,73 @@ function fakeFetch({ document, svg = { status: 200, body: '<svg></svg>' } }) {
 const sync = (fetchImpl) =>
   fetchLatestDiagram({ baseURL, token: 'mc-token', documentID, fetchImpl });
 
+const positions = { nodes: { A: { x: 10, y: 20 } }, edges: {} };
+
 describe('fetchLatestDiagram', () => {
-  it('returns the latest code and a freshly rendered SVG', async () => {
+  it('returns what the plugin needs to draw the diagram itself, without fetching an SVG', async () => {
     const { fetchImpl, calls } = fakeFetch({
-      document: { status: 200, body: { code: 'flowchart LR\n  A --> B' } },
-      svg: { status: 200, body: '<svg id="latest"></svg>' },
+      document: {
+        status: 200,
+        body: { code: 'flowchart LR\n  A --> B', updatedAt: '2026-12-11T10:00:00.000Z', positions },
+      },
     });
 
     assert.deepEqual(await sync(fetchImpl), {
       status: 'synced',
       code: 'flowchart LR\n  A --> B',
-      svg: '<svg id="latest"></svg>',
+      mcUpdatedAt: '2026-12-11T10:00:00.000Z',
+      positions,
+      theme: 'forest',
     });
-    assert.equal(calls[0].url, `${baseURL}/rest-api/documents/${documentID}`);
-    assert.equal(calls[1].url, `${baseURL}/raw/${documentID}?theme=light&format=svg&type=editor`);
-    assert.equal(calls[0].options.headers.Authorization, 'Bearer mc-token');
+    assert.deepEqual(
+      calls.map(({ url }) => url),
+      [`${baseURL}/rest-api/documents/${documentID}`, `${baseURL}/rest-api/users/me`],
+    );
+    assert.ok(calls.every(({ options }) => options.headers.Authorization === 'Bearer mc-token'));
+  });
+
+  it("draws with the diagram type's default theme when the user's theme can't be read", async () => {
+    const failed = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR' } },
+      user: { status: 500, body: {} },
+    });
+    assert.equal((await sync(failed.fetchImpl)).theme, '');
+
+    const odd = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR' } },
+      user: { status: 200, body: { mermaidTheme: 'x" onload="alert(1)' } },
+    });
+    assert.equal((await sync(odd.fetchImpl)).theme, '');
+  });
+
+  it('skips the diagram when Mermaid Chart has not saved it since the page did', async () => {
+    const { fetchImpl, calls } = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR', updatedAt: '2026-12-11T10:00:00.000Z' } },
+    });
+    const result = await fetchLatestDiagram({
+      baseURL,
+      token: 'mc-token',
+      documentID,
+      since: '2026-12-11T10:00:00.000Z',
+      fetchImpl,
+    });
+    assert.deepEqual(result, { status: 'unchanged' });
+    assert.equal(calls.length, 1);
+  });
+
+  it('fetches the diagram when Mermaid Chart saved it after the page did', async () => {
+    const { fetchImpl } = fakeFetch({
+      document: { status: 200, body: { code: 'flowchart LR', updatedAt: '2026-12-11T11:00:00.000Z' } },
+    });
+    const result = await fetchLatestDiagram({
+      baseURL,
+      token: 'mc-token',
+      documentID,
+      since: '2026-12-11T10:00:00.000Z',
+      fetchImpl,
+    });
+    assert.equal(result.status, 'synced');
+    assert.equal(result.mcUpdatedAt, '2026-12-11T11:00:00.000Z');
   });
 
   it('reports a deleted diagram', async () => {
@@ -71,15 +122,9 @@ describe('fetchLatestDiagram', () => {
     assert.deepEqual(await sync(fetchImpl), { status: 'signed-out' });
   });
 
-  it('fails when the diagram has no code or the SVG cannot be rendered', async () => {
+  it('fails when the diagram has no code', async () => {
     const empty = fakeFetch({ document: { status: 200, body: { code: '  ' } } });
     assert.deepEqual(await sync(empty.fetchImpl), { status: 'error' });
-
-    const noSvg = fakeFetch({
-      document: { status: 200, body: { code: 'flowchart LR' } },
-      svg: { status: 500, body: 'render failed' },
-    });
-    assert.deepEqual(await sync(noSvg.fetchImpl), { status: 'error' });
   });
 
   it('rejects an ID that is not a UUID without calling Mermaid Chart', async () => {
@@ -92,53 +137,5 @@ describe('fetchLatestDiagram', () => {
     });
     assert.deepEqual(result, { status: 'error' });
     assert.equal(calls.length, 0);
-  });
-});
-
-describe('fetchLatestDiagram when Mermaid Chart redirects the SVG to another host', () => {
-  // test.mermaidchart.com/raw/... answers 301 to test.mermaid.ai, and fetch drops the
-  // Authorization header when it follows a redirect to another host.
-  const redirectingFetch = (location) => {
-    const calls = [];
-    const fetchImpl = async (url, options) => {
-      calls.push({ url: String(url), options });
-      if (String(url).includes('/rest-api/')) {
-        return { ok: true, status: 200, json: async () => ({ code: 'flowchart LR\n  A --> B' }) };
-      }
-      if (String(url).startsWith('https://test.mermaidchart.com/raw/')) {
-        return { ok: false, status: 301, headers: new Headers({ location }) };
-      }
-      const signedIn = options?.headers?.Authorization === 'Bearer mc-token';
-      return { ok: signedIn, status: signedIn ? 200 : 404, text: async () => '<svg id="latest"></svg>' };
-    };
-    return { fetchImpl, calls };
-  };
-  const syncFrom = (fetchImpl) =>
-    fetchLatestDiagram({
-      baseURL: 'https://test.mermaidchart.com',
-      token: 'mc-token',
-      documentID,
-      fetchImpl,
-    });
-
-  it('follows the redirect to mermaid.ai with the token', async () => {
-    const { fetchImpl, calls } = redirectingFetch(
-      `https://test.mermaid.ai/raw/${documentID}?theme=light&format=svg`,
-    );
-
-    assert.deepEqual(await syncFrom(fetchImpl), {
-      status: 'synced',
-      code: 'flowchart LR\n  A --> B',
-      svg: '<svg id="latest"></svg>',
-    });
-    assert.equal(calls[1].options.redirect, 'manual');
-    assert.equal(calls[2].url, `https://test.mermaid.ai/raw/${documentID}?theme=light&format=svg`);
-  });
-
-  it('never sends the token to a host that is not Mermaid Chart', async () => {
-    const { fetchImpl, calls } = redirectingFetch('https://evil.example/raw');
-
-    assert.deepEqual(await syncFrom(fetchImpl), { status: 'error' });
-    assert.equal(calls.length, 2);
   });
 });

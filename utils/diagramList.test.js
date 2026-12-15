@@ -5,7 +5,6 @@ import { diagramListItem, listMermaidChartDiagrams, prepareExistingDiagram } fro
 const baseURL = 'https://mc.example.test';
 const documentID = '5f0b6f8e-1c2d-4e3f-9a8b-7c6d5e4f3a2b';
 const json = (status, body) => ({ ok: status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
-const svgResponse = (svg) => ({ ok: true, status: 200, text: async () => svg, headers: { get: () => null } });
 
 function fakeMermaidChart(answers) {
   const calls = [];
@@ -61,12 +60,11 @@ describe('prepareExistingDiagram', () => {
       [`/rest-api/documents/${documentID}`]: json(200, {
         documentID, projectID: 'p', major: 2, minor: 3, title: 'Flow', code: 'graph TD; A-->B',
       }),
-      [`/raw/${documentID}`]: svgResponse('<svg/>'),
     });
     const result = await prepareExistingDiagram({ baseURL, token: 't', documentID, fetchImpl });
     assert.deepEqual(result, {
       status: 'ready',
-      diagram: { documentID, projectID: 'p', major: 2, minor: 3, title: 'Flow', code: 'graph TD; A-->B', svg: '<svg/>' },
+      diagram: { documentID, projectID: 'p', major: 2, minor: 3, title: 'Flow', code: 'graph TD; A-->B' },
     });
   });
 
