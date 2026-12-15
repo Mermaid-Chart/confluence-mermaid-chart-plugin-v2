@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildFrameUrl, insertMacroKey, pickerPath } from './frameUrl.js';
+import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from './frameUrl.js';
 
 describe('pickerPath', () => {
   it('opens search alone, without the picker, for the Insert Mermaid diagram command', () => {
@@ -21,5 +21,21 @@ describe('buildFrameUrl', () => {
     assert.equal(url.searchParams.get('token'), 'tok');
     assert.equal(url.searchParams.get('redirect'), path);
     assert.equal(url.searchParams.has('project-id'), false);
+  });
+});
+
+describe('editorPath', () => {
+  it('opens the version saved in the macro', () => {
+    assert.equal(
+      editorPath({ projectID: 'p1', documentID: 'd1', major: 2, minor: 5 }),
+      '/app/projects/p1/diagrams/d1/version/v2.5/edit?pluginSource=confluence',
+    );
+  });
+
+  it('opens the latest version of a diagram picked from search, which names no version', () => {
+    assert.equal(
+      editorPath({ projectID: 'p1', documentID: 'd1' }),
+      '/app/projects/p1/diagrams/d1/edit?pluginSource=confluence',
+    );
   });
 });
