@@ -37,3 +37,11 @@ body {
     display: block;
     max-width: 100%;
 }
+
+/* "Recent Mermaid diagram" while it is fetched and drawn (main.js insertRecentDiagram). */
+.recent-loading {
+    padding: 24px;
+    text-align: center;
+    color: #44546f;
+    font-size: 14px;
+}

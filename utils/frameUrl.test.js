@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from './frameUrl.js';
+import { buildFrameUrl, editorPath, insertMacroKey, pickerPath, recentMacroKey } from './frameUrl.js';
 
 describe('pickerPath', () => {
   it('opens search alone, without the picker, for the Insert Mermaid diagram command', () => {
@@ -10,6 +10,10 @@ describe('pickerPath', () => {
   it('opens the plain picker for the Create Mermaid diagram command', () => {
     assert.equal(pickerPath('mermaid'), '/app/plugins/confluence/select?pluginSource=confluence');
     assert.equal(pickerPath(undefined), '/app/plugins/confluence/select?pluginSource=confluence');
+  });
+
+  it('opens the Create picker for Recent Mermaid diagram when there is no recent diagram', () => {
+    assert.equal(pickerPath(recentMacroKey), '/app/plugins/confluence/select?pluginSource=confluence');
   });
 });
 

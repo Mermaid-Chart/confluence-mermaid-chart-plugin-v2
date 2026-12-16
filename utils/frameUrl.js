@@ -1,6 +1,9 @@
 /** Macro key of the "Insert Mermaid diagram" slash command (manifest.yml). */
 export const insertMacroKey = 'mermaid-insert';
 
+/** Macro key of the "Recent Mermaid diagram" slash command (manifest.yml). */
+export const recentMacroKey = 'mermaid-recent';
+
 const pickerPathname = '/app/plugins/confluence/select?pluginSource=confluence';
 const searchPathname = '/app/plugins/confluence/search?pluginSource=confluence';
 

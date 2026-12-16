@@ -53,6 +53,25 @@ modules:
           width: 511px
           height: 338px
         openOnInsert: true
+    # "/Recent Mermaid diagram": added with no dialog; the viewer inserts the diagram the user
+    # edited last in Mermaid Chart, or opens Create when there is none (src/forge/viewer/main.js).
+    # Pages keep this key, so the module must never be removed.
+    # Key must match recentMacroKey in utils/frameUrl.js.
+    - key: mermaid-recent
+      resource: viewer
+      resolver:
+        function: resolver
+      title: Recent Mermaid diagram
+      description: Add the diagram you edited last in Mermaid Chart
+      icon: resource:viewer;insert-mermaid-icon.svg
+      unlicensedAccess:
+        - unlicensed
+        - anonymous
+      config:
+        resource: editor
+        title: Recent Mermaid diagram
+        viewportSize: fullscreen
+        openOnInsert: false
   confluence:contextMenu:
     # Select text on a published page, then "Create Mermaid diagram" (design 05).
     - key: generate-mermaid-diagram

@@ -12,6 +12,7 @@ import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
 import { addSettingsControl } from './settings.js';
 import { encodeDiagram, saveDiagramToPage } from '../../../utils/confluencePage.js';
+import { recentMacroKey } from '../../../utils/frameUrl.js';
 import { remoteInvoke } from '../editor/remote.js';
 import { diagramVersion, loadPageTheme, propertiesPath, savePageTheme } from './pageThemes.js';
 import { isDarkTheme, preloadTheming, renderDiagram, renderThemed, sourceTitle } from './theme.js';
@@ -154,11 +155,64 @@ async function saveToDraft(changes, { announce = true } = {}) {
         }
         return false;
     }
-    showSavedConfig(config);
+    if (page.view) {
+        showSavedConfig(config);
+    } else {
+        // A new macro (Recent Mermaid diagram falling back to Create) has nothing on screen yet.
+        page.config = config;
+        mountPage();
+    }
     if (announce) {
         page.toast?.show('Diagram updated');
     }
     return true;
+}
+
+/**
+ * "Recent Mermaid diagram" is inserted with no dialog: the diagram edited last in Mermaid Chart
+ * (the list is newest first) is drawn here, as Sync draws it, and written into this macro in the
+ * draft. With none, or when it can't be added, the editor opens on Create instead.
+ */
+async function insertRecentDiagram() {
+    const image = document.getElementById('image');
+    image.innerHTML = '<div class="recent-loading" role="status">Adding your recent Mermaid diagram…</div>';
+    try {
+        const list = await remoteInvoke('/forge/diagrams');
+        const item = list?.status === 'ok' ? list.diagrams?.[0] : undefined;
+        const latest = item
+            ? await remoteInvoke(`/forge/sync?${new URLSearchParams({ documentID: item.documentID })}`, { method: 'POST' })
+            : undefined;
+        if (latest?.status === 'synced') {
+            const svg = await renderDiagram(latest.code, { theme: latest.theme, positions: latest.positions });
+            const diagramCode = encodeDiagram(svg, latest.code);
+            if (diagramCode) {
+                // As the Insert search adds a diagram: Large, captioned with its title.
+                const config = {
+                    ...page.config,
+                    documentID: item.documentID,
+                    projectID: item.projectID,
+                    major: item.major,
+                    minor: item.minor,
+                    caption: item.title,
+                    size: 'Large',
+                    diagramCode,
+                    mcSourceCode: latest.code,
+                    mcUpdatedAt: latest.mcUpdatedAt,
+                    mcDiagramType: 'unknown',
+                    updatedAt: String(Date.now()),
+                };
+                await writeDraft(config);
+                image.innerHTML = '';
+                page.config = config;
+                mountPage();
+                return;
+            }
+        }
+    } catch (error) {
+        console.error({ err: error?.message }, 'Adding the recent diagram failed');
+    }
+    image.innerHTML = '';
+    await openEditor();
 }
 
 /** Writes `config` as this macro's whole config in the page being edited (edit mode only). */
@@ -494,7 +548,7 @@ async function restoreSavedTheme() {
     }
 }
 
-const { extension = {}, accountId, theme, localId } = await view.getContext();
+const { extension = {}, accountId, theme, localId, moduleKey } = await view.getContext();
 if (extension.modal?.mode === FULLSCREEN_MODE) {
     renderFullscreen(extension, { theme });
 } else {
@@ -506,7 +560,9 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
     page.pageId = extension.content?.type === 'page' ? String(extension.content.id) : '';
     // In the page editor Sync updates the draft; on a published page it saves into the page.
     page.canSync = Boolean(accountId && page.config.documentID && (page.isEditing || page.pageId));
-    if (mountPage()) {
+    if (page.isEditing && !page.config.documentID && moduleKey === recentMacroKey) {
+        insertRecentDiagram().catch((error) => console.error({ err: error?.message }, 'Opening the editor failed'));
+    } else if (mountPage()) {
         restoreSavedTheme();
         // Each theme the reader picks in this diagram's full-screen pop-up shows on the page straight
         // away. Every Mermaid macro on the page hears the event: only the one that opened the pop-up acts.
