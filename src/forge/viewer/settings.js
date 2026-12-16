@@ -4,7 +4,6 @@
  * own side panel is only for UI Kit macros, and the macro's pencil keeps opening the editor.
  * main.js saves what is picked: into the draft in the page editor, into the page otherwise.
  */
-import { isAutoSyncOff } from '../../../shared/js/macroAdf.js';
 import { TOOL_ICONS } from './diagramTools.js';
 import './settings.css';
 
@@ -18,13 +17,15 @@ let fieldCount = 0;
 /**
  * @param {{
  *   slot: HTMLElement, host: HTMLElement, getConfig: () => object, showAutoSync: boolean,
+ *   getAutoSync: () => boolean,
  *   save: (settings: { size: string, caption: string, autoSync: boolean }) => Promise<string>,
  *   openEditor?: () => unknown,
  * }} options
  *   `slot` takes the button and `host` (the diagram's box) the panel. `save` resolves to '' when
- *   saved, or the message to show in the panel.
+ *   saved, or the message to show in the panel. `getAutoSync`: whether the diagram syncs on page
+ *   load now (its own switch, or its owner's global one if that changed later).
  */
-export function addSettingsControl({ slot, host, getConfig, showAutoSync, save, openEditor }) {
+export function addSettingsControl({ slot, host, getConfig, showAutoSync, getAutoSync, save, openEditor }) {
     const id = (name) => `mc-settings-${name}-${(fieldCount += 1)}`;
     const button = document.createElement('button');
     button.type = 'button';
@@ -75,7 +76,7 @@ export function addSettingsControl({ slot, host, getConfig, showAutoSync, save, 
         const config = getConfig();
         field('size').value = sizeName(config.size);
         field('caption').value = config.caption ?? '';
-        field('autoSync').checked = !isAutoSyncOff(config.autoSync);
+        field('autoSync').checked = getAutoSync();
         error.hidden = true;
         panel.classList.add('is-open');
         host.classList.add('has-settings');
