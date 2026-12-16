@@ -29,6 +29,7 @@ export async function saveDiagramToPage({
   svg,
   mcUpdatedAt = '',
   auto = false,
+  owner = null,
   fetchImpl = fetch,
   now = Date.now,
 }) {
@@ -43,7 +44,7 @@ export async function saveDiagramToPage({
     message: 'Synced Mermaid Chart diagram',
     fetchImpl,
     edit: (adf) =>
-      editStatus(applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode: code, updatedAt: String(now()), mcUpdatedAt }, { auto })),
+      editStatus(applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode: code, updatedAt: String(now()), mcUpdatedAt }, { auto, owner })),
   });
 }
 

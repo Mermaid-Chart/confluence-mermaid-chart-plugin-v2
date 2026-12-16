@@ -108,6 +108,20 @@ describe('applyDiagramToAdf on page load', () => {
     assert.equal(adf.content[2].attrs.parameters.guestParams.diagramCode, 'new');
   });
 
+  it('leaves the diagrams of an owner who turned auto-sync off everywhere, unless switched on since', () => {
+    const owner = { accountId: 'user-a', autoSync: false, at: 2000 };
+    const adf = {
+      type: 'doc',
+      content: [
+        forgeMacro(documentID, { ownerAccountId: 'user-a' }),
+        forgeMacro(documentID, { ownerAccountId: 'user-a', autoSync: true, autoSyncAt: '3000' }),
+        forgeMacro(documentID, { ownerAccountId: 'user-b' }),
+      ],
+    };
+    assert.deepEqual(applyDiagramToAdf(adf, documentID, latest, { auto: true, owner }), { matched: 3, changed: 2 });
+    assert.equal(adf.content[0].attrs.parameters.guestParams.diagramCode, 'old');
+  });
+
   it('still updates a diagram with auto-sync off when someone presses Sync', () => {
     const adf = { type: 'doc', content: [forgeMacro(documentID, { autoSync: false })] };
     assert.deepEqual(applyDiagramToAdf(adf, documentID, latest), { matched: 1, changed: 1 });

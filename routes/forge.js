@@ -130,8 +130,14 @@ export default function forgeRoutes(app, mermaidAPI) {
       if (!userToken) {
         return res.status(401).json({ error: 'Missing Confluence user token' });
       }
-      const { size, caption = '', autoSync } = req.query;
-      if (!SETTINGS_SIZES.has(size) || typeof caption !== 'string' || caption.length > 500 || !['true', 'false'].includes(autoSync)) {
+      const { size, caption = '', autoSync, autoSyncAt = '' } = req.query;
+      if (
+        !SETTINGS_SIZES.has(size) ||
+        typeof caption !== 'string' ||
+        caption.length > 500 ||
+        !['true', 'false'].includes(autoSync) ||
+        !/^\d{0,15}$/.test(autoSyncAt)
+      ) {
         return res.status(400).json({ error: 'invalid settings' });
       }
       const saved = await saveSettingsToPage({
@@ -140,7 +146,8 @@ export default function forgeRoutes(app, mermaidAPI) {
         pageId: String(req.query.pageId ?? ''),
         localId: String(req.query.localId ?? ''),
         documentID: String(req.query.documentID ?? ''),
-        settings: { size, caption, autoSync: autoSync === 'true' },
+        // autoSyncAt: when the switch last changed, so it wins over an older global one.
+        settings: { size, caption, autoSync: autoSync === 'true', ...(autoSyncAt && { autoSyncAt }) },
       });
       return res.json({ status: saved });
     } catch (e) {
@@ -189,6 +196,42 @@ export default function forgeRoutes(app, mermaidAPI) {
     savedKey({ installation: installationOf(req), pageId, accountId: req.forge.accountId });
   const draftKeyFor = (req, documentID) =>
     draftKey({ installation: installationOf(req), accountId: req.forge.accountId, documentID });
+
+  // Each user's global auto-sync (Mermaid Chart's "Default diagram settings", sent by the editor). It
+  // decides for the diagrams they added (macro ownerAccountId) unless a diagram's own switch changed
+  // later (shared/js/macroAdf.js isAutoSyncOn), so `at` moves only when the value changes.
+  const autoSyncKey = (req, accountId) => `auto-sync:${installationOf(req)}:${accountId}`;
+  app.post('/forge/auto-sync', requireForgeInvocation, async (req, res) => {
+    try {
+      const { autoSync } = req.body ?? {};
+      if (typeof autoSync !== 'boolean') {
+        return res.status(400).json({ error: 'invalid auto-sync' });
+      }
+      const key = autoSyncKey(req, req.forge.accountId);
+      const saved = await store.get(key);
+      if (saved?.autoSync !== autoSync) {
+        await store.set(key, { autoSync, at: Date.now() });
+      }
+      return res.json({ status: 'saved' });
+    } catch (e) {
+      console.error({ err: e.message }, 'saving global auto-sync failed');
+      return res.status(500).json({ error: 'saving auto-sync failed', details: e.message });
+    }
+  });
+
+  // The global auto-sync of the user who added a diagram, for the page-load sync ({} when never set).
+  app.get('/forge/auto-sync', requireForgeInvocation, async (req, res) => {
+    try {
+      const owner = String(req.query.owner ?? '');
+      if (!/^[\w:-]{1,128}$/.test(owner)) {
+        return res.status(400).json({ error: 'invalid owner' });
+      }
+      return res.json((await store.get(autoSyncKey(req, owner))) ?? {});
+    } catch (e) {
+      console.error({ err: e.message }, 'reading global auto-sync failed');
+      return res.status(500).json({ error: 'reading auto-sync failed', details: e.message });
+    }
+  });
   /** True when `documentID` is a draft the dialog made for this user and nobody kept yet. */
   const isDraft = async (req, documentID) =>
     isDocumentID(documentID) && Boolean(await store.get(draftKeyFor(req, documentID)));

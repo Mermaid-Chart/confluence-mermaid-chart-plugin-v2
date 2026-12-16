@@ -82,6 +82,8 @@ export function Form({ mcAccessToken, onLogout }) {
   const iframeRef = useRef();
   // Opened by "Edit" on a published page (a Forge modal), not by Confluence's macro editor.
   const fromPageRef = useRef(false);
+  // The signed-in Confluence user: a diagram they add follows their global auto-sync (macroAdf isAutoSyncOn).
+  const accountIdRef = useRef('');
 
   const buildUrl = (pathname) => buildFrameUrl(window.MC_BASE_URL, mcAccessToken, pathname);
 
@@ -149,6 +151,8 @@ export function Form({ mcAccessToken, onLogout }) {
         mcDiagramType: saveData.mcDiagramType || 'unknown',
         size: saveData.size,
         autoSync: saveData.autoSync,
+        // Kept when someone else edits it: the diagram stays with whoever added it.
+        ownerAccountId: saveData.ownerAccountId || accountIdRef.current || null,
         updatedAt: String(Date.now()),
       });
 
@@ -204,6 +208,7 @@ export function Form({ mcAccessToken, onLogout }) {
   useEffect(() => {
     (async () => {
       const context = await view.getContext();
+      accountIdRef.current = context?.accountId ?? '';
       setModuleKey(context?.moduleKey);
       const modal = context?.extension?.modal;
       fromPageRef.current = modal?.mode === EDIT_FROM_PAGE_MODE;
@@ -299,6 +304,15 @@ export function Form({ mcAccessToken, onLogout }) {
         case 'logout':
           onLogout();
           setIframeURL('');
+          break;
+
+        // "Default diagram settings" saved in Mermaid Chart: the user's global auto-sync.
+        case 'autoSync':
+          if (typeof e.data.data?.autoSync === 'boolean') {
+            remoteInvoke('/forge/auto-sync', { method: 'POST', body: { autoSync: e.data.data.autoSync } }).catch((error) =>
+              console.error({ err: error?.message }, 'Saving the global auto-sync failed'),
+            );
+          }
           break;
 
         case 'save': {

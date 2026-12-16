@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withMacroConfig } from './macroAdf.js';
+import { isAutoSyncOn, withMacroConfig } from './macroAdf.js';
 
 const config = {
   documentID: 'doc-1',
@@ -46,4 +46,19 @@ test('a macro saved by the old Connect app gets guestParams and its macroParams 
 test('anything that is not a macro node is refused', () => {
   assert.throws(() => withMacroConfig(null, config));
   assert.throws(() => withMacroConfig({ type: 'paragraph' }, config));
+});
+
+test('a diagram follows its own auto-sync switch while its owner has no global one', () => {
+  assert.equal(isAutoSyncOn({}, null), true);
+  assert.equal(isAutoSyncOn({ autoSync: 'false' }, null), false);
+});
+
+test("the owner's global auto-sync wins over an older switch on the diagram", () => {
+  assert.equal(isAutoSyncOn({ autoSync: true }, { autoSync: false, at: 2000 }), false);
+  assert.equal(isAutoSyncOn({ autoSync: true, autoSyncAt: '1000' }, { autoSync: false, at: 2000 }), false);
+  assert.equal(isAutoSyncOn({ autoSync: false, autoSyncAt: '1000' }, { autoSync: true, at: 2000 }), true);
+});
+
+test('a diagram switched on after its owner turned auto-sync off everywhere syncs again', () => {
+  assert.equal(isAutoSyncOn({ autoSync: true, autoSyncAt: '3000' }, { autoSync: false, at: 2000 }), true);
 });
