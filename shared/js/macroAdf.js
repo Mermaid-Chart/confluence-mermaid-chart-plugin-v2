@@ -8,6 +8,18 @@ const extensionTypes = new Set(['extension', 'bodiedExtension', 'inlineExtension
 /** The diagram's "Auto-sync on page load" setting is off (saved as false; Confluence may hand it back as "false"). */
 export const isAutoSyncOff = (value) => String(value) === 'false';
 
+/**
+ * Whether the diagram syncs on page load. Its owner's global switch (Mermaid Chart's "Default diagram
+ * settings", `owner`: { autoSync, at } or null) and the diagram's own switch (`autoSyncAt`, set when it
+ * changes in Settings): whichever changed last wins.
+ */
+export function isAutoSyncOn({ autoSync, autoSyncAt }, owner) {
+  if (owner && owner.at > Number(autoSyncAt ?? 0)) {
+    return owner.autoSync;
+  }
+  return !isAutoSyncOff(autoSync);
+}
+
 function differs(current, next) {
   return Object.keys(next).some((key) => current[key] !== next[key]);
 }
@@ -17,13 +29,15 @@ function differs(current, next) {
  * page or a single macro node. Forge macros keep their config in `guestParams`; macros saved
  * by the old Connect app keep it in `macroParams` as `{ value }` objects.
  * `mcUpdatedAt` (Mermaid Chart's last-saved time) is stored so the next page load can skip an unchanged
- * diagram. With `auto` (the page-load sync) macros whose auto-sync is off are left as they are.
+ * diagram. With `auto` (the page-load sync) macros whose auto-sync is off are left as they are;
+ * `owner` ({ accountId, autoSync, at }) is the global switch of whoever added the synced diagram.
  * @returns {{ matched: number, changed: number }}
  */
-export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, updatedAt, mcUpdatedAt }, { auto = false } = {}) {
+export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, updatedAt, mcUpdatedAt }, { auto = false, owner = null } = {}) {
   const next = mcUpdatedAt ? { diagramCode, mcSourceCode, mcUpdatedAt } : { diagramCode, mcSourceCode };
   let matched = 0;
   let changed = 0;
+  const skips = (params) => auto && !isAutoSyncOn(params, owner && params.ownerAccountId === owner.accountId ? owner : null);
 
   const visit = (node) => {
     if (!node || typeof node !== 'object') {
@@ -34,7 +48,7 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
     const macroParams = parameters?.macroParams;
     if (guestParams?.documentID === documentID) {
       matched += 1;
-      if (!(auto && isAutoSyncOff(guestParams.autoSync)) && differs(guestParams, next)) {
+      if (!skips(guestParams) && differs(guestParams, next)) {
         Object.assign(guestParams, next, { updatedAt });
         changed += 1;
       }
@@ -45,7 +59,8 @@ export function applyDiagramToAdf(adf, documentID, { diagramCode, mcSourceCode, 
         mcSourceCode: macroParams.mcSourceCode?.value,
         mcUpdatedAt: macroParams.mcUpdatedAt?.value,
       };
-      if (!(auto && isAutoSyncOff(macroParams.autoSync?.value)) && differs(current, next)) {
+      const own = { autoSync: macroParams.autoSync?.value, autoSyncAt: macroParams.autoSyncAt?.value, ownerAccountId: macroParams.ownerAccountId?.value };
+      if (!skips(own) && differs(current, next)) {
         for (const [key, value] of Object.entries({ ...next, updatedAt })) {
           macroParams[key] = { value };
         }

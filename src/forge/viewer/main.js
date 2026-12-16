@@ -6,7 +6,7 @@ import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
 import { createDiagramElement, createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
 import { isKnownTheme } from '../../../shared/js/themes.js';
 import { EDIT_FROM_PAGE_MODE, editorModalConfig } from '../../../shared/js/editorModal.js';
-import { isAutoSyncOff, withMacroConfig } from '../../../shared/js/macroAdf.js';
+import { isAutoSyncOn, withMacroConfig } from '../../../shared/js/macroAdf.js';
 import { FULLSCREEN_MODE, THEME_PICKED_EVENT, renderFullscreen } from './fullscreen.js';
 import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
@@ -58,6 +58,8 @@ const page = {
     toast: null,
     // Sync for this diagram (sync.js), null when it isn't offered.
     sync: null,
+    // Global auto-sync of whoever added the diagram ({ accountId, autoSync, at }), null when unknown.
+    owner: null,
     saveTimer: 0,
 };
 let themeRequest = 0;
@@ -235,7 +237,24 @@ const SETTINGS_PROBLEMS = {
  * page editor, into the page otherwise. The diagram and any theme on screen stay as they are.
  * @returns {Promise<string>} '' when saved, otherwise what to tell the reader
  */
-async function saveSettings(settings) {
+/** The global auto-sync of the user who added this diagram, or null (none recorded, or not readable). */
+async function loadOwnerAutoSync(accountId) {
+    if (!accountId) {
+        return null;
+    }
+    try {
+        const setting = await remoteInvoke(`/forge/auto-sync?${new URLSearchParams({ owner: accountId })}`);
+        return typeof setting.autoSync === 'boolean' ? { accountId, ...setting } : null;
+    } catch (error) {
+        console.warn({ err: error?.message }, "Reading the owner's auto-sync failed");
+        return null;
+    }
+}
+
+async function saveSettings(input) {
+    // A switch changed here is newer than the owner's global one, so the diagram follows it from now on.
+    const autoSyncAt = input.autoSync === isAutoSyncOn(page.config, page.owner) ? page.config.autoSyncAt : String(Date.now());
+    const settings = autoSyncAt ? { ...input, autoSyncAt } : input;
     try {
         if (page.isEditing) {
             await writeDraft({ ...page.config, ...settings });
@@ -247,6 +266,7 @@ async function saveSettings(settings) {
                 size: settings.size,
                 caption: settings.caption,
                 autoSync: String(settings.autoSync),
+                autoSyncAt: settings.autoSyncAt ?? '',
             });
             const { status } = await remoteInvoke(`/forge/settings?${query}`, { method: 'POST' });
             if (status !== 'saved' && status !== 'unchanged') {
@@ -295,6 +315,7 @@ async function showSyncResult(result, { auto }) {
         svg,
         mcUpdatedAt: result.mcUpdatedAt,
         auto,
+        owner: page.owner,
         fetchImpl: requestConfluence,
         now: () => updatedAt,
     });
@@ -582,6 +603,9 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
                 keepPickedTheme();
             }
         });
+        const ownerLoaded = loadOwnerAutoSync(page.config.ownerAccountId).then((owner) => {
+            page.owner = owner;
+        });
         if (page.canSync) {
             page.sync = addSyncControl({
                 slot: page.view.slots.sync,
@@ -593,11 +617,13 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
                 // The web app is the source of truth: Sync brings its diagram back, without any saved theme.
                 render: showSyncResult,
             }).sync;
-            // Once per page load, unless turned off in this diagram's Settings. An unchanged diagram
-            // is left as it is.
-            if (!isAutoSyncOff(page.config.autoSync)) {
-                page.sync({ auto: true });
-            }
+            // Once per page load, unless turned off (this diagram's Settings, or its owner's global switch
+            // in Mermaid Chart, whichever changed last). An unchanged diagram is left as it is.
+            ownerLoaded.then(() => {
+                if (isAutoSyncOn(page.config, page.owner)) {
+                    page.sync({ auto: true });
+                }
+            });
         }
         // Settings, next to Sync: for the same people as Edit.
         if (page.isEditing || page.canSync) {
@@ -606,6 +632,7 @@ if (extension.modal?.mode === FULLSCREEN_MODE) {
                 host: page.view.slots.panel,
                 getConfig: () => page.config,
                 showAutoSync: Boolean(page.config.documentID),
+                getAutoSync: () => isAutoSyncOn(page.config, page.owner),
                 save: saveSettings,
                 openEditor,
             });
