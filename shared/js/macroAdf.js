@@ -20,6 +20,15 @@ export function isAutoSyncOn({ autoSync, autoSyncAt }, owner) {
   return !isAutoSyncOff(autoSync);
 }
 
+/**
+ * The editor's answer when Mermaid Chart's "Default diagram settings" asks for the user's global
+ * auto-sync (`setting`: { autoSync, at } as stored, or nothing). null: the user never set one.
+ */
+export const autoSyncValueMessage = (setting) => ({
+  action: 'autoSyncValue',
+  data: { autoSync: typeof setting?.autoSync === 'boolean' ? setting.autoSync : null },
+});
+
 function differs(current, next) {
   return Object.keys(next).some((key) => current[key] !== next[key]);
 }

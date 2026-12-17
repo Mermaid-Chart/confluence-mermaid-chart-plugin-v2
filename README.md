@@ -19,7 +19,9 @@ Confluence page
      ├─ router.open(sign-in URL)                 → Mermaid Chart OAuth → GET /callback on the remote
      ├─ invokeRemote GET /forge/check_token      → polled every 500ms until the token is stored (404 until then)
      └─ <iframe> ${MC_BASE_URL}/oauth/frame/?token=…&redirect=…  → Mermaid Chart editor
-            └─ plugin.js postMessage save/cancel/logout → view.submit({ config }) / view.close()
+            ├─ plugin.js postMessage save/cancel/logout → view.submit({ config }) / view.close()
+            └─ "Default diagram settings": postMessage autoSync → POST /forge/auto-sync (the user's global switch);
+               getAutoSync → GET /forge/auto-sync, answered to the iframe as autoSyncValue (true, false or null if never set)
 ```
 
 - The UI calls the macro's resolver function (`src/index.js`), which forwards to the `connect` remote with `invokeRemote` from `@forge/api`. A call from the browser would carry the macro config (with the diagram image) in its token header, which Vercel refuses as too large (494). Forge signs every call with a Forge Invocation Token (FIT) and, because `remotes[connect].auth.appUserToken` is enabled, adds the user's token in `x-forge-oauth-user`.
