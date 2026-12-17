@@ -7,6 +7,7 @@ import { remoteInvoke } from './remote.js';
 import { DiagramSearch } from './search.js';
 import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
 import { EDIT_FROM_PAGE_MODE, openEditorConfig } from '../../../shared/js/editorModal.js';
+import { autoSyncValueMessage } from '../../../shared/js/macroAdf.js';
 import { renderDiagram } from '../viewer/theme.js';
 import {
   compressForConfluence,
@@ -346,6 +347,15 @@ export function Form({ mcAccessToken, onLogout }) {
           }
           break;
 
+        // The same dialog asks for the saved value, so its switch shows it and not a stale local copy.
+        case 'getAutoSync':
+          if (accountIdRef.current) {
+            remoteInvoke(`/forge/auto-sync?owner=${encodeURIComponent(accountIdRef.current)}`)
+              .then((setting) => e.source.postMessage(autoSyncValueMessage(setting), e.origin))
+              .catch((error) => console.error({ err: error?.message }, 'Reading the global auto-sync failed'));
+          }
+          break;
+
         case 'save': {
           const saveDataWithDefaults = {
             caption: e.data.data.caption || '',
@@ -461,6 +471,8 @@ export function Form({ mcAccessToken, onLogout }) {
   if (iframeURL) {
     const iframeData = {
       document: data,
+      // Mermaid Chart sends its settings messages to this origin only, never to every window.
+      parentOrigin: window.location.origin,
     };
     return html`
       <div class="iframe-container">

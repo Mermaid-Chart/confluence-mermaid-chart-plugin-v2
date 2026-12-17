@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isAutoSyncOn, withMacroConfig } from './macroAdf.js';
+import { autoSyncValueMessage, isAutoSyncOn, withMacroConfig } from './macroAdf.js';
 
 const config = {
   documentID: 'doc-1',
@@ -61,4 +61,14 @@ test("the owner's global auto-sync wins over an older switch on the diagram", ()
 
 test('a diagram switched on after its owner turned auto-sync off everywhere syncs again', () => {
   assert.equal(isAutoSyncOn({ autoSync: true, autoSyncAt: '3000' }, { autoSync: false, at: 2000 }), true);
+});
+
+test('the editor is told the saved global auto-sync, or null when the user never set one', () => {
+  assert.deepEqual(autoSyncValueMessage({ autoSync: false, at: 2000 }), {
+    action: 'autoSyncValue',
+    data: { autoSync: false },
+  });
+  assert.deepEqual(autoSyncValueMessage({ autoSync: true, at: 1 }).data, { autoSync: true });
+  assert.deepEqual(autoSyncValueMessage({}).data, { autoSync: null });
+  assert.deepEqual(autoSyncValueMessage(null).data, { autoSync: null });
 });
