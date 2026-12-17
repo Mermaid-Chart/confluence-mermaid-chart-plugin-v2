@@ -21,7 +21,7 @@ import {
   setMermaidChartDiagramCode,
 } from '../utils/mermaidChartDiagrams.js';
 
-const MC_BASE_URL = process.env.MC_BASE_URL || 'https://test.mermaidchart.com';
+const MC_BASE_URL = process.env.MC_BASE_URL || 'https://mermaid.ai';
 // The Size choices in the Settings panel (shared/js/constatnts.js IMAGE_SIZES).
 const SETTINGS_SIZES = new Set(['Extra Small', 'Small', 'Medium', 'Large', 'Extra Large']);
 

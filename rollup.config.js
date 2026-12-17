@@ -5,11 +5,14 @@ import postcss from 'rollup-plugin-postcss';
 import copy from 'rollup-plugin-copy';
 import replace from '@rollup/plugin-replace';
 
+// Build reads .env like `npm start` does (real env vars still win); no .env is fine, e.g. in CI.
+try { process.loadEnvFile(); } catch { /* no .env */ }
+
 const production = process.env.NODE_ENV === 'production' || !process.env.ROLLUP_WATCH;
 
 // The viewer builds the Share link from this and never calls our server. Same default as the
 // remote server (api/index.js); build with MC_BASE_URL set for staging or production.
-const MC_BASE_URL = (process.env.MC_BASE_URL || 'https://test.mermaidchart.com').replace(/\/+$/, '');
+const MC_BASE_URL = (process.env.MC_BASE_URL || 'https://mermaid.ai').replace(/\/+$/, '');
 
 const forgeViewer = {
   input: 'src/forge/viewer/main.js',

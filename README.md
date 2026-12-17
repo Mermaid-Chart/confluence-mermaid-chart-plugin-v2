@@ -90,7 +90,7 @@ Selected text ─ dialog (Custom UI, design 05)
 
 | Change | Deploy |
 |---|---|
-| Viewer, editor, `manifest.yml` | `npm run build:forge`, then `forge deploy`. The viewer's Share link is built from `MC_BASE_URL` **at build time** (default `https://test.mermaidchart.com`): build with it set for staging or production. |
+| Viewer, editor, `manifest.yml` | `npm run build:forge`, then `forge deploy`. The viewer's Share link is built from `MC_BASE_URL` **at build time** (default `https://mermaid.ai`): build with it set for staging or production. |
 | Remote server (`api/`, `routes/`, `utils/`, `public/`) | Vercel |
 
 Do not deploy to staging or production until the app has been installed and checked on the Forge **development** environment.
@@ -120,7 +120,7 @@ Environment variables (Vercel, or `.env` locally; see `.env.example`):
 
 | Variable | Meaning |
 |---|---|
-| `MC_BASE_URL` | Mermaid Chart site the editor iframes. Defaults to `https://test.mermaidchart.com`; set the production URL in Vercel. Its host must be in `manifest.yml` `permissions.external.frames`. |
+| `MC_BASE_URL` | Mermaid Chart site the editor iframes. Defaults to `https://mermaid.ai`; set the production URL in Vercel. Its host must be in `manifest.yml` `permissions.external.frames`. |
 | `LOCAL_BASE_URL` | Public URL of this server. Mermaid Chart redirects to `${LOCAL_BASE_URL}/callback`, which must be registered for the Confluence client in Mermaid Chart. |
 | `MC_CLIENT_ID` | Mermaid Chart OAuth client id. |
 | `KV_REST_API_URL` / `KV_REST_API_TOKEN` (or `DB_URL` / `DB_TOKEN`) | Redis for the sign-in state. |
