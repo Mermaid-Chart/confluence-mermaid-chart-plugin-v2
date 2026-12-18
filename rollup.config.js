@@ -84,10 +84,13 @@ const forgeEditor = {
 
 const forgeGenerator = {
   input: 'src/forge/generator/main.js',
+  // Mermaid Chart's renderer (drawing the diagram for the page on Save) stays in lazy chunks, as in
+  // the editor: the dialog opens without downloading it.
   output: {
     format: 'es',
-    file: 'static/generator/generator.js',
-    inlineDynamicImports: true
+    dir: 'static/generator',
+    entryFileNames: 'generator.js',
+    chunkFileNames: 'chunks/[name]-[hash].js'
   },
   plugins: [
     copy({

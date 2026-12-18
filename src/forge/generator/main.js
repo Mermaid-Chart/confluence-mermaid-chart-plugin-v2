@@ -16,7 +16,8 @@ import DOMPurify from '../../../shared/vendor/dompurify/purify.es.mjs';
 import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
 import { diagramTypeLabel } from '../../../utils/aiPrompt.js';
 import { sanitizeSvgRoot } from '../../../shared/js/imageUtils.js';
-import { remoteInvoke } from '../editor/remote.js';
+import { drawingInfo, remoteInvoke } from '../editor/remote.js';
+import { renderDiagram } from '../viewer/theme.js';
 import { buildFrameUrl } from '../../../utils/frameUrl.js';
 import { signIn } from '../viewer/sync.js';
 import { STEP, bindPointerAndWheel, bindZoomKeys, createZoomController } from '../viewer/panZoom.js';
@@ -40,12 +41,12 @@ const html = htm.bind(h);
 
 /** Why the diagram went to /mermaid instead of into the page, by /forge/ai/insert's status. */
 const SAVED_INSTEAD_MESSAGES = {
-  'no-page-access': "You can't edit this page, so the diagram is saved for it instead.",
-  'untitled-page': 'This page has no title, so the diagram is saved for it instead.',
+  'no-page-access': "You can't edit this page. Type /mermaid on this page to add the diagram later.",
+  'untitled-page': 'This page has no title. Type /mermaid on this page to add the diagram.',
   'not-a-page': 'Diagrams are added to blog posts with /mermaid.',
   editing:
-    "Apps can't add to a page while it's open for editing. Type /mermaid where you want it: this diagram is first in the list.",
-  'too-large': 'The diagram is too large to add here directly.',
+    "Apps can't add diagrams to a page while it's being edited. Type /mermaid to open the editor, then select the diagram you created with AI and insert it.",
+  'too-large': 'The diagram is too large to add here directly. Type /mermaid on this page to add it.',
 };
 
 const OPEN_MESSAGES = {
@@ -486,8 +487,17 @@ function App({ initialContext, inModal }) {
     ...(documentRef.current ? { documentID: documentRef.current } : {}),
   });
 
-  /** Puts the diagram into the page below the selected text, then reloads the page to show it. */
   /**
+   * The diagram as the page shows it: drawn as Sync, /Recent and the editor draw it (Mermaid Chart's
+   * renderer, the user's editor theme, nodes moved by hand in Mermaid Chart), not the compact preview.
+   */
+  const drawForPage = async (code) => {
+    const { theme, positions } = await drawingInfo(documentRef.current);
+    return renderDiagram(code, { theme, positions });
+  };
+
+  /**
+   * Puts the diagram into the page below the selected text, then reloads the page to show it.
    * @param {{ code: string, title: string, previewSvg: string } | null} [diagramNow] the diagram to
    *   add when it was just drawn (after the editor's Save), as state isn't updated yet
    */
@@ -495,11 +505,17 @@ function App({ initialContext, inModal }) {
     setBusy('saving');
     setNote({ text: '', error: false });
     try {
+      const adding = { ...body(), ...(diagramNow || {}) };
+      // Not drawn: sent without it, and the server saves it for /mermaid instead.
+      const svg = await drawForPage(adding.code).catch((e) => {
+        console.error({ err: e?.message }, 'drawing the diagram for the page failed');
+        return undefined;
+      });
       const result = await remoteInvoke('/forge/ai/insert', {
         method: 'POST',
         body: {
-          ...body(),
-          ...(diagramNow || {}),
+          ...adding,
+          svg,
           contentType,
           contentSubtype,
           location,
@@ -528,8 +544,10 @@ function App({ initialContext, inModal }) {
         keptRef.current = true;
         showFlag({
           id: `mermaid-saved-${Date.now()}`,
-          title: 'Saved for this page. Type /mermaid to add it.',
-          description: SAVED_INSTEAD_MESSAGES[result.status] ?? "The diagram couldn't be added to the page directly.",
+          title: 'Diagram saved to Mermaid',
+          description:
+            SAVED_INSTEAD_MESSAGES[result.status] ??
+            "The diagram couldn't be added to the page directly. Type /mermaid on this page to add it.",
           type: 'info',
           isAutoDismiss: true,
         });
@@ -539,7 +557,9 @@ function App({ initialContext, inModal }) {
       setNote({ text: OPEN_MESSAGES[result?.status] ?? "Couldn't add the diagram to the page.", error: true });
       setBusy('');
     } catch (e) {
-      setNote({ text: `Couldn't add the diagram to the page. ${e.message || ''}`.trim(), error: true });
+      // The remote's path and status are for the log, not the reader.
+      console.error({ err: e.message, status: e.status }, 'adding the diagram to the page failed');
+      setNote({ text: "Couldn't add the diagram to the page. Please try again.", error: true });
       setBusy('');
     }
   };
@@ -551,13 +571,15 @@ function App({ initialContext, inModal }) {
 
   /**
    * Back from the Mermaid Chart editor. Cancel: nothing changed. Save: the editor's code is drawn
-   * at once; only when it sent none is the diagram read back from Mermaid Chart.
+   * at once (read back from Mermaid Chart only when it sent none) and added to the page.
+   * Closed with Confluence's own × (no payload): the preview is read back, as the editor saves into
+   * Mermaid Chart as you type, but nothing is added to the page: only Save does that.
    */
   const refreshAfterEditor = async (payload, documentID, fallback) => {
-    // No payload at all (the close message didn't come through): read it back to be safe.
     if (payload && payload.action !== 'save') {
       return;
     }
+    const saved = payload?.action === 'save';
     const title = payload?.title?.trim() || fallback.title;
     let code = payload?.code;
     if (!code) {
@@ -579,7 +601,9 @@ function App({ initialContext, inModal }) {
       return;
     }
     // Save diagram in the editor adds it to the page straight away, like Save for this page.
-    saveForPage({ code: finalCode, title, previewSvg: result.svg });
+    if (saved) {
+      saveForPage({ code: finalCode, title, previewSvg: result.svg });
+    }
   };
 
   const openInEditor = async (afterSignIn = false) => {

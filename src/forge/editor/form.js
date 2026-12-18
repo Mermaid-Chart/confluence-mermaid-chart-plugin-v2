@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import htm from 'htm';
 import { Modal, view } from '@forge/bridge';
 import { Diagram } from './diagram.js';
-import { remoteInvoke } from './remote.js';
+import { drawingInfo, remoteInvoke } from './remote.js';
 import { DiagramSearch } from './search.js';
 import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
-import { EDIT_FROM_PAGE_MODE, openEditorConfig } from '../../../shared/js/editorModal.js';
+import { EDIT_FROM_PAGE_MODE, editorModalConfig, openEditorConfig } from '../../../shared/js/editorModal.js';
 import { autoSyncValueMessage } from '../../../shared/js/macroAdf.js';
 import { renderDiagram } from '../viewer/theme.js';
 import {
@@ -43,24 +43,6 @@ function looksLikeMermaidSource(value) {
 // "Insert Mermaid diagram" shows the Mermaid Chart search page (pickerPath), the same search
 // as the Mermaid Chart app. true switches it to the in-dialog DiagramSearch (search.js) instead.
 const useNativeSearch = false;
-
-/**
- * What Sync draws with besides the code: the user's editor theme, the places of nodes moved by
- * hand, and Mermaid Chart's last-saved time (so the page load doesn't sync it again). Empty when
- * it can't be read: the diagram is then drawn with its type's default theme.
- */
-async function drawingInfo(documentID) {
-  if (!documentID) {
-    return {};
-  }
-  try {
-    const latest = await remoteInvoke(`/forge/sync?${new URLSearchParams({ documentID })}`, { method: 'POST' });
-    return latest?.status === 'synced' ? latest : {};
-  } catch (error) {
-    console.warn({ err: error?.message }, 'Reading the theme and layout from Mermaid Chart failed');
-    return {};
-  }
-}
 
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
@@ -203,15 +185,20 @@ export function Form({ mcAccessToken, onLogout }) {
   };
 
   /**
-   * "Open" in the insert command's search: the diagram opens in the full-screen editor that
-   * "Edit" on the page uses, as this dialog is too small for it. Saving there inserts the
-   * diagram through this dialog; closing it without saving returns to the search.
+   * The diagram in the full-screen editor that "Edit" on the page uses, as this dialog is too small
+   * for it: "Open" in the insert command's search, and the pencil on a diagram added with Insert
+   * (its dialog keeps the search card's size). Saving there saves the macro through this dialog.
+   * @param {object} config what the editor opens (editorModalConfig)
+   * @param {{ base?: object, closeIfCancelled?: boolean }} [options] `base`: the macro's own config,
+   *   kept under what the editor saves (auto-sync, owner); `closeIfCancelled`: closing the editor
+   *   without saving closes this dialog too, as there is nothing else to do in it
+   * @returns {Promise<boolean>} false when Confluence wouldn't open it
    */
-  const openInFullEditor = (config) => {
+  const openInFullEditor = (config, { base = {}, closeIfCancelled = false } = {}) => {
     if (!config) {
-      return;
+      return Promise.resolve(false);
     }
-    new Modal({
+    return new Modal({
       resource: 'editor',
       size: 'fullscreen',
       // Escape is for the editor (closing its menus), not for leaving it.
@@ -220,17 +207,47 @@ export function Form({ mcAccessToken, onLogout }) {
       context: { mode: EDIT_FROM_PAGE_MODE, config },
       onClose: (payload) => {
         if (payload?.saved) {
-          view.submit({ config: payload.config }).catch((error) => {
+          // The diagram stays with whoever added it, as when it is edited in this dialog.
+          const owner = base.ownerAccountId ? { ownerAccountId: base.ownerAccountId } : {};
+          view.submit({ config: { ...base, ...payload.config, ...owner } }).catch((error) => {
             console.error({ err: error.message }, 'Inserting the diagram from the full editor failed');
           });
+        } else if (closeIfCancelled) {
+          view.close();
         }
       },
     })
       .open()
-      .catch((error) => {
-        console.error({ err: error.message }, 'Opening the full editor failed');
-      });
+      .then(
+        () => true,
+        (error) => {
+          console.error({ err: error.message }, 'Opening the full editor failed');
+          return false;
+        },
+      );
   };
+
+  /**
+   * "Open" on a search result: in the full-screen editor at Large, captioned with its title, as
+   * Insert adds it (design 20). Without the title (it can't be read) the caption is left empty.
+   */
+  const openSearchResult = async (config) => {
+    if (!config) {
+      return;
+    }
+    const prepared = await remoteInvoke(
+      `/forge/diagrams/use?documentID=${encodeURIComponent(config.documentID)}`,
+      { method: 'POST' },
+    ).catch((error) => {
+      console.warn({ err: error?.message }, 'Reading the diagram title failed');
+      return null;
+    });
+    const title = prepared?.status === 'ready' ? prepared.diagram?.title : '';
+    await openInFullEditor({ ...config, caption: title || '', size: 'Large' });
+  };
+
+  // Mermaid Chart's search focuses its field, but keystrokes reach it only once its frame has focus.
+  const focusFrame = (event) => event.currentTarget.focus();
 
   const onOpenFrame = (url) => {
     setIframeURL(url);
@@ -283,7 +300,11 @@ export function Form({ mcAccessToken, onLogout }) {
       setInitialized(true);
 
       if (params.documentID) {
-        setIframeURL(buildUrl(editorPath(params)));
+        // The pencil on a diagram added with Insert opens this dialog at the search card's size.
+        const editInFullScreen = context?.moduleKey === insertMacroKey && !fromPageRef.current;
+        if (!editInFullScreen || !(await openInFullEditor(editorModalConfig(params), { base: params, closeIfCancelled: true }))) {
+          setIframeURL(buildUrl(editorPath(params)));
+        }
       }
     })().catch((e) => {
       console.error({ err: e.message }, 'Failed to load macro config');
@@ -310,7 +331,7 @@ export function Form({ mcAccessToken, onLogout }) {
       }
 
       if (messageType === 'mermaid-chart-confluence-back' && action === 'openEditor') {
-        openInFullEditor(openEditorConfig(e.data.data));
+        openSearchResult(openEditorConfig(e.data.data));
         return;
       }
 
@@ -476,7 +497,12 @@ export function Form({ mcAccessToken, onLogout }) {
     };
     return html`
       <div class="iframe-container">
-        <iframe ref=${iframeRef} src="${iframeURL}" name="${JSON.stringify(iframeData)}" />
+        <iframe
+          ref=${iframeRef}
+          src="${iframeURL}"
+          name="${JSON.stringify(iframeData)}"
+          onLoad=${focusFrame}
+        />
       </div>
     `;
   }

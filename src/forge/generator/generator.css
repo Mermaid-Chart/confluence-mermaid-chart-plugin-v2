@@ -203,6 +203,9 @@ body,
   outline: none;
   cursor: grab;
   touch-action: none;
+  /* Dragging pans the preview; it must not select the node labels. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 .gen-zoom-viewport.is-panning {
   cursor: grabbing;
