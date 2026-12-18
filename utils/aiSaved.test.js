@@ -85,7 +85,7 @@ describe('prepareSavedDiagram', () => {
       'GET /rest-api/projects': json(200, [{ id: 'p1' }]),
       [`POST /rest-api/projects/p1/documents`]: json(200, { documentID, projectID: 'p1', major: 0, minor: 1 }),
       [`PUT /rest-api/documents/${documentID}`]: json(200, {}),
-      [`GET /rest-api/documents/${documentID}`]: json(200, { code: 'flowchart TD\n A-->B' }),
+      [`GET /rest-api/documents/${documentID}`]: json(200, { code: 'flowchart TD\n A-->B', updatedAt: '2026-12-18T10:00:00Z' }),
     });
     const result = await prepareSavedDiagram({
       entry: { code: 'flowchart TD\n A-->B', title: 'Flow' },
@@ -101,6 +101,7 @@ describe('prepareSavedDiagram', () => {
       minor: 1,
       title: 'Flow',
       code: 'flowchart TD\n A-->B',
+      mcUpdatedAt: '2026-12-18T10:00:00Z',
     });
   });
 

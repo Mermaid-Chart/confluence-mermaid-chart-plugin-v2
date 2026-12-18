@@ -11,9 +11,9 @@
     "watch-server": "nodemon -e js scripts/server.js",
     "lint": "eslint routes utils api",
     "test": "node --test \"utils/**/*.test.js\" \"shared/**/*.test.js\" \"src/**/*.test.js\"",
-    "build": "rollup -c",
+    "build": "node -e \"require('fs').rmSync('static', { recursive: true, force: true })\" && rollup -c",
     "build:watch": "rollup -c -w",
-    "build:forge": "rollup -c && forge lint"
+    "build:forge": "npm run build && forge lint"
   },
   "dependencies": {
     "@forge/api": "^8.5.1",

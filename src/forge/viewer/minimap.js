@@ -7,6 +7,15 @@ import { buildSvgExport, svgBlob } from '../../../shared/js/diagramExport.js';
 
 const MAX_WIDTH = 160;
 const MAX_HEIGHT = 100;
+// A tall, narrow diagram still gets a minimap wide enough to hit, growing taller up to MAX_TALL.
+const MIN_WIDTH = 40;
+const MAX_TALL = 200;
+
+/** Minimap px per diagram unit for a diagram of this size. */
+export function minimapRatio({ width, height }) {
+    const fit = Math.min(MAX_WIDTH / width, MAX_HEIGHT / height);
+    return Math.min(Math.max(fit, MIN_WIDTH / width), MAX_TALL / height);
+}
 
 /**
  * @param {(x: number, y: number) => void} centerOn moves the view to that diagram point (panZoom.js)
@@ -43,7 +52,7 @@ export function createMinimap(centerOn) {
     }
 
     function update({ visible, natural }) {
-        ratio = Math.min(MAX_WIDTH / natural.width, MAX_HEIGHT / natural.height);
+        ratio = minimapRatio(natural);
         root.style.width = `${natural.width * ratio}px`;
         root.style.height = `${natural.height * ratio}px`;
         // Kept inside the diagram: where the view goes past its edges, the frame's border would be cut off.

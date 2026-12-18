@@ -4,6 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { maxDiagramBytes } from './confluencePage.js';
 
 /** The "Create Mermaid diagram" macro (manifest.yml): Edit on the inserted diagram opens it. */
 export const insertedMacroModuleKey = 'mermaid';
@@ -56,6 +57,41 @@ export function forgeMacroNode({
     },
   };
 }
+
+/**
+ * The macro config for an AI diagram put into the page (design 20: Large, captioned with its title).
+ * The dialog draws `svg` from `drawnCode` as Sync draws it (the server renders nothing), and the page
+ * keeps that code with the picture. Mermaid Chart's last-saved time is kept only when it has the same
+ * code, so otherwise auto-sync on load brings the page up to date.
+ * @param {{ diagram: { documentID, projectID, major, minor, title, code, mcUpdatedAt? }, svg: string,
+ *   drawnCode: string, ownerAccountId?: string, now?: () => number }} options
+ * @returns {object | null} null when the diagram is over the macro budget
+ */
+export function aiDiagramConfig({ diagram, svg, drawnCode, ownerAccountId, now = Date.now }) {
+  // Buffer, not the browser's btoa helper: a lone surrogate in a label would make that throw.
+  const diagramCode = Buffer.from(svg, 'utf8').toString('base64');
+  if (diagramCode.length + drawnCode.length > maxDiagramBytes) {
+    return null;
+  }
+  return {
+    documentID: diagram.documentID,
+    projectID: diagram.projectID,
+    major: diagram.major,
+    minor: diagram.minor,
+    caption: diagram.title || '',
+    diagramCode,
+    mcSourceCode: drawnCode,
+    ...(diagram.mcUpdatedAt && diagram.code === drawnCode && { mcUpdatedAt: diagram.mcUpdatedAt }),
+    mcDiagramType: drawnCode.trim().split(/\s/)[0] || 'unknown',
+    size: 'Large',
+    // The diagram follows its owner's global auto-sync, as one added with the editor does.
+    ...(ownerAccountId && { ownerAccountId }),
+    updatedAt: String(now()),
+  };
+}
+
+/** True for what the dialog drew for the page: SVG markup, not an image or anything else. */
+export const isSvgMarkup = (value) => typeof value === 'string' && /^\s*<svg[\s>]/i.test(value);
 
 /**
  * True when the selection was made in an editor rather than on a published page: a live doc

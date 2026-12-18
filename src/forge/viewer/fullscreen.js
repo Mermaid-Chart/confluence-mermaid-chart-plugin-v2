@@ -1,6 +1,6 @@
 import { events, view } from '@forge/bridge';
 import { createDiagramElement, createDiagramFromConfig } from '../../../shared/js/diagramMount.js';
-import { TOOL_ICONS, createExportControl, createThemeControl, createToast } from './diagramTools.js';
+import { TOOL_ICONS, createExportControl, createShareControl, createThemeControl, createToast } from './diagramTools.js';
 import { STEP, bindPointerAndWheel, bindZoomKeys, createZoomController } from './panZoom.js';
 import { createMinimap } from './minimap.js';
 import { BACKGROUNDS, THEMES, declaredTheme, isDarkTheme, preloadTheming, renderThemed, sourceTitle } from './theme.js';
@@ -98,10 +98,16 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
             names: [caption, sourceTitle(source)],
         },
     });
+    const documentID = modal.documentID || config.documentID;
+    // The same Share as on the page: copies the diagram's link in Mermaid Chart.
+    const shareControl = createShareControl({ documentID, className: 'mc-fs-btn', toast: toaster });
     const floating = el('div', 'mc-fs-float');
     floating.setAttribute('role', 'toolbar');
-    floating.setAttribute('aria-label', 'Diagram theme and export');
+    floating.setAttribute('aria-label', 'Diagram theme, export and share');
     floating.append(themeControl.wrap, el('span', 'mc-fs-sep'), exportControl);
+    if (shareControl) {
+        floating.append(el('span', 'mc-fs-sep'), shareControl);
+    }
 
     controls.append(
         zoomOut,

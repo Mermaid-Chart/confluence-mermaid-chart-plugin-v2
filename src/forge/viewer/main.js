@@ -75,7 +75,14 @@ let themeRequest = 0;
 function createFullscreenOpener() {
     let opening = false;
     const open = (full) => {
-        const common = { mode: FULLSCREEN_MODE, caption: page.config.caption, pageTheme: page.shown.themeId, origin: page.localId };
+        const common = {
+            mode: FULLSCREEN_MODE,
+            caption: page.config.caption,
+            pageTheme: page.shown.themeId,
+            origin: page.localId,
+            // For Share in full screen.
+            documentID: page.config.documentID,
+        };
         return new Modal({
             size: 'xlarge',
             closeOnEscape: true,

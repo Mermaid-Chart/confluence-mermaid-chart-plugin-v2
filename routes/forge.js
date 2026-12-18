@@ -7,11 +7,11 @@ import {
   savedKey,
   savedTtlSeconds,
 } from '../utils/aiSaved.js';
-import { editPageAdf, maxDiagramBytes, saveSettingsToPage } from '../utils/confluencePage.js';
+import { editPageAdf, saveSettingsToPage } from '../utils/confluencePage.js';
 import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagramList.js';
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
-import { forgeMacroNode, insertNodeAfterText, isBeingEdited } from '../utils/pageInsert.js';
+import { aiDiagramConfig, forgeMacroNode, insertNodeAfterText, isBeingEdited, isSvgMarkup } from '../utils/pageInsert.js';
 import { fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
 import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../utils/mermaidAi.js';
 import {
@@ -375,7 +375,8 @@ export default function forgeRoutes(app, mermaidAPI) {
 
   /**
    * Save for this page: puts the diagram into the published page, just below the selected text.
-   * Body: { pageId, contentType?, selectedText?, code, title, previewSvg?, documentID? }.
+   * Body: { pageId, contentType?, selectedText?, code, title, svg, previewSvg?, documentID? }; `svg` is
+   * `code` drawn by the dialog as Sync draws it (the server renders nothing).
    * When the page can't take it (no edit permission, a blog post, an untitled page), the diagram
    * is saved for /mermaid on the page instead, as before: { status, savedInstead: true }.
    */
@@ -418,30 +419,22 @@ export default function forgeRoutes(app, mermaidAPI) {
         return saveInstead('editing');
       }
 
+      // The dialog draws the diagram as Sync does; the page keeps that picture. Without one (it
+      // couldn't draw it) /mermaid still adds it, as the editor draws it there.
+      const svg = req.body?.svg;
+      if (!isSvgMarkup(svg)) {
+        return saveInstead('render-error');
+      }
       const prepared = await prepareSavedDiagram({ entry, baseURL: MC_BASE_URL, token });
       if (prepared.status !== 'ready') {
         return res.json({ status: prepared.status });
       }
       const { diagram } = prepared;
       entry.documentID = diagram.documentID;
-      // Stored the way Sync stores it: base64 SVG in diagramCode.
-      const diagramCode = Buffer.from(diagram.svg, 'utf8').toString('base64');
-      if (diagramCode.length + diagram.code.length > maxDiagramBytes) {
+      const config = aiDiagramConfig({ diagram, svg, drawnCode: entry.code, ownerAccountId: req.forge.accountId });
+      if (!config) {
         return saveInstead('too-large');
       }
-      // Design 20: Large (content width), captioned with the diagram title.
-      const config = {
-        documentID: diagram.documentID,
-        projectID: diagram.projectID,
-        major: diagram.major,
-        minor: diagram.minor,
-        caption: diagram.title || '',
-        diagramCode,
-        mcSourceCode: diagram.code,
-        mcDiagramType: diagram.code.trim().split(/\s/)[0] || 'unknown',
-        size: 'Large',
-        updatedAt: String(Date.now()),
-      };
       const node = forgeMacroNode({
         appId: payload?.app?.id,
         environmentId: payload?.app?.environment?.id,

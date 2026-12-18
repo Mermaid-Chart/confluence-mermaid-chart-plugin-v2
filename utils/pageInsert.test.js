@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { forgeMacroNode, insertIndexAfterText, insertNodeAfterText, isBeingEdited } from './pageInsert.js';
+import {
+  aiDiagramConfig,
+  forgeMacroNode,
+  insertIndexAfterText,
+  insertNodeAfterText,
+  isBeingEdited,
+  isSvgMarkup,
+} from './pageInsert.js';
 
 const paragraph = (...texts) => ({
   type: 'paragraph',
@@ -68,4 +75,63 @@ test('live docs and editor URLs count as being edited; a published page does not
   assert.equal(isBeingEdited({ location: 'https://x.atlassian.net/wiki/pages/resumedraft.action?draftId=1' }), true);
   assert.equal(isBeingEdited({ location: 'https://x.atlassian.net/wiki/spaces/S/pages/123/Title' }), false);
   assert.equal(isBeingEdited({}), false);
+});
+
+const aiDiagram = {
+  documentID: 'doc-1',
+  projectID: 'p-1',
+  major: 0,
+  minor: 2,
+  title: 'Order flow',
+  code: 'flowchart TD\n A-->B',
+  mcUpdatedAt: '2026-12-18T10:00:00Z',
+};
+
+test('an AI diagram goes in at Large, captioned with its title, with the SVG the dialog drew', () => {
+  const config = aiDiagramConfig({
+    diagram: aiDiagram,
+    svg: '<svg>Ü</svg>',
+    drawnCode: aiDiagram.code,
+    ownerAccountId: 'acc-1',
+    now: () => 7,
+  });
+  assert.deepEqual(config, {
+    documentID: 'doc-1',
+    projectID: 'p-1',
+    major: 0,
+    minor: 2,
+    caption: 'Order flow',
+    diagramCode: Buffer.from('<svg>Ü</svg>', 'utf8').toString('base64'),
+    mcSourceCode: aiDiagram.code,
+    mcUpdatedAt: '2026-12-18T10:00:00Z',
+    mcDiagramType: 'flowchart',
+    size: 'Large',
+    ownerAccountId: 'acc-1',
+    updatedAt: '7',
+  });
+});
+
+test("an AI diagram drawn from other code than Mermaid Chart's has no last-saved time, so auto-sync updates it", () => {
+  const config = aiDiagramConfig({ diagram: aiDiagram, svg: '<svg/>', drawnCode: 'flowchart LR\n A-->C' });
+  assert.equal(config.mcSourceCode, 'flowchart LR\n A-->C');
+  assert.equal('mcUpdatedAt' in config, false);
+  assert.equal('ownerAccountId' in config, false);
+});
+
+test('an AI diagram over the macro budget is not inserted', () => {
+  assert.equal(aiDiagramConfig({ diagram: aiDiagram, svg: `<svg>${'x'.repeat(1048576)}</svg>`, drawnCode: 'x' }), null);
+});
+
+test('a label cut mid-emoji still encodes instead of failing the insert', () => {
+  const config = aiDiagramConfig({ diagram: aiDiagram, svg: '<svg>\ud83d</svg>', drawnCode: aiDiagram.code });
+  assert.ok(config.diagramCode);
+});
+
+test('only SVG markup counts as the drawn diagram', () => {
+  assert.equal(isSvgMarkup('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), true);
+  assert.equal(isSvgMarkup('  <svg>'), true);
+  assert.equal(isSvgMarkup(undefined), false);
+  assert.equal(isSvgMarkup(''), false);
+  assert.equal(isSvgMarkup('<svgx>'), false);
+  assert.equal(isSvgMarkup('data:image/png;base64,AAAA'), false);
 });
