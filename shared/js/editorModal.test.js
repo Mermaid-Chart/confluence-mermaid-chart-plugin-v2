@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { openEditorConfig } from './editorModal.js';
+import { editorModalConfig, openEditorConfig } from './editorModal.js';
 
 describe('openEditorConfig', () => {
   it('takes the diagram the search page asked to open', () => {
@@ -27,4 +27,17 @@ describe('openEditorConfig', () => {
       assert.equal(openEditorConfig(data), null);
     });
   }
+});
+
+describe('editorModalConfig', () => {
+  it('passes the source so Mermaid Chart can import a deleted diagram, but not the image', () => {
+    const config = { documentID: 'd1', projectID: 'p1', caption: '', size: 'Large', mcSourceCode: 'flowchart LR\n A-->B', diagramCode: 'PHN2Zy...' };
+    assert.deepEqual(editorModalConfig(config), {
+      documentID: 'd1',
+      projectID: 'p1',
+      caption: '',
+      size: 'Large',
+      mcSourceCode: 'flowchart LR\n A-->B',
+    });
+  });
 });

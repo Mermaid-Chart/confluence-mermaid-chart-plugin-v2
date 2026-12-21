@@ -8,11 +8,14 @@
  */
 export const EDIT_FROM_PAGE_MODE = 'mermaid-edit-from-page';
 
-/** What the editor needs to open the diagram in Mermaid Chart; the image stays out of the context. */
+/**
+ * What the editor needs to open the diagram in Mermaid Chart; the image stays out of the context.
+ * The source lets Mermaid Chart offer Import (diagram deleted) or a copy (diagram in another account).
+ */
 export function editorModalConfig(config = {}) {
-    const { documentID, projectID, major, minor, caption, size } = config;
+    const { documentID, projectID, major, minor, caption, size, mcSourceCode } = config;
     return Object.fromEntries(
-        Object.entries({ documentID, projectID, major, minor, caption, size }).filter(([, value]) => value != null),
+        Object.entries({ documentID, projectID, major, minor, caption, size, mcSourceCode }).filter(([, value]) => value != null),
     );
 }
 
