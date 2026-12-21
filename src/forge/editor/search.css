@@ -50,6 +50,31 @@
   height: 16px;
 }
 
+/* Header: logo, what the dialog does, and Mermaid Chart's own search. */
+.ds-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ds-header-logo {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.ds .ds-header-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #474454;
+}
+.ds .ds-header-text strong {
+  font-weight: 600;
+  color: #16141e;
+}
+
 /* Search field */
 .ds-field {
   display: flex;
@@ -107,7 +132,8 @@
   color: #8585a4;
 }
 .ds-list {
-  max-height: 146px;
+  /* Five rows, as in the design; more scroll. */
+  max-height: 242px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -141,11 +167,15 @@
   padding: 0 6px;
   overflow: hidden;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 20px;
   color: #474454;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.ds .ds-match {
+  font-weight: 600;
+  color: #16141e;
 }
 .ds .ds-row-meta {
   display: flex;
@@ -286,6 +316,15 @@
   padding: 0 8px;
 }
 
+/* The dialog is the card (manifest viewportSize): it fills the frame, with no frame of its own. */
 .ds-page {
-  padding: 12px;
+  height: 100%;
+}
+.ds-page .ds {
+  box-sizing: border-box;
+  max-width: none;
+  min-height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }

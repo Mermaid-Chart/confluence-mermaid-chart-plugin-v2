@@ -2,6 +2,7 @@
  * "Insert Mermaid diagram" (designs 19b and 19c): search the user's Mermaid Chart diagrams,
  * with a diagram saved for this page from selected text listed first. Each result offers
  * Insert (adds it to the page) and Open (opens it in the editor, which inserts on save).
+ * "Search on Mermaid" switches to Mermaid Chart's own search page.
  */
 import { h } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -34,15 +35,28 @@ export function editedAgo(time, now = Date.now()) {
   return months < 12 ? `${months}mo` : `${Math.round(months / 12)}y`;
 }
 
+/** The title with the searched text in bold; plain when there's nothing to mark. */
+function highlighted(title, needle) {
+  const lower = title.toLowerCase();
+  const at = needle ? lower.indexOf(needle) : -1;
+  // Lowercasing can change a title's length (e.g. "İ"), which would put the bold in the wrong place.
+  if (at < 0 || lower.length !== title.length) {
+    return title;
+  }
+  const end = at + needle.length;
+  return html`${title.slice(0, at)}<strong class="ds-match">${title.slice(at, end)}</strong>${title.slice(end)}`;
+}
+
 const listErrors = {
   'signed-out': 'Sign in to Mermaid Chart again to see your diagrams.',
   error: "Couldn't load your Mermaid Chart diagrams.",
 };
 
-export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, onClose }) {
+export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, onSearchOnMermaid, onClose }) {
   const [query, setQuery] = useState('');
   const [list, setList] = useState({ loading: true, diagrams: [], error: '' });
   const [active, setActive] = useState(0);
+  const needle = query.trim().toLowerCase();
   const inputRef = useRef();
   const listRef = useRef();
 
@@ -65,10 +79,18 @@ export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, 
           setList({ loading: false, diagrams: [], error: listErrors.error });
         }
       });
-    inputRef.current?.focus();
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    const focusSearch = () => inputRef.current?.focus();
+    focusSearch();
+    // The browser may keep keyboard focus on the Confluence page when the dialog opens. Once the
+    // dialog gets focus (the first click in it), the caret goes to the search field.
+    window.addEventListener('focus', focusSearch);
+    return () => window.removeEventListener('focus', focusSearch);
   }, []);
 
   const results = useMemo(() => {
@@ -82,9 +104,8 @@ export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, 
         meta: d.updatedAt ? `Edited ${editedAgo(d.updatedAt)}` : '',
       })),
     ];
-    const needle = query.trim().toLowerCase();
     return needle ? all.filter((r) => r.title.toLowerCase().includes(needle)) : all;
-  }, [saved, list.diagrams, query]);
+  }, [saved, list.diagrams, needle]);
 
   useEffect(() => {
     setActive(0);
@@ -152,7 +173,7 @@ export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, 
             >
               <div class="ds-row-inner">
                 <span class="ds-icon-box">${icon('graph-fill', 'ds-ic-graph')}</span>
-                <span class="ds-row-title" title=${r.title}>${r.title}</span>
+                <span class="ds-row-title" title=${r.title}>${highlighted(r.title, needle)}</span>
                 ${isActive
                   ? html`
                       <span class="ds-row-actions">
@@ -196,13 +217,20 @@ export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, 
 
   return html`
     <div class="ds" onKeyDown=${onKeyDown}>
+      <div class="ds-header">
+        ${icon('mermaid-logo', 'ds-header-logo')}
+        <p class="ds-header-text">Find and add your diagram into <strong>Confluence</strong></p>
+        <button type="button" class="ds-btn ds-btn-secondary" onClick=${onSearchOnMermaid}>
+          <span>Search on Mermaid</span>
+        </button>
+      </div>
+
       <label class="ds-field">
         <span class="ds-icon-box">${icon('search-fill', 'ds-ic-search')}</span>
         <input
           ref=${inputRef}
           class="ds-input"
           type="text"
-          placeholder="Search diagrams"
           value=${query}
           onInput=${(e) => setQuery(e.currentTarget.value)}
           aria-label="Search diagrams"
@@ -211,7 +239,7 @@ export function DiagramSearch({ saved, busy, error, onInsert, onOpen, onCreate, 
       </label>
 
       <div class="ds-results">
-        <p class="ds-results-title">Results</p>
+        <p class="ds-results-title">${needle ? 'Results' : 'Latest'}</p>
         ${body}
         ${error && html`<p class="ds-error" role="alert">${error}</p>`}
       </div>

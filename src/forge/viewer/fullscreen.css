@@ -383,7 +383,7 @@ html.mc-page-dark #caption {
     bottom: 12px;
 }
 
-/* Messages ("Link copied", Sync's status, theme and export problems), at the bottom of the box. */
+/* Sync's notices, at the bottom of the box (in the strip kept free for the badge). */
 .mc-status {
     position: absolute;
     left: 8px;
@@ -395,6 +395,12 @@ html.mc-page-dark #caption {
     align-items: center;
     gap: 4px;
     pointer-events: none;
+}
+/* Short messages ("Link copied", theme and export problems): just under the toolbar (BAR_STRIP in
+   inlineView.js), as in the full-screen view. */
+.mc-status.mc-status-top {
+    top: 52px;
+    bottom: auto;
 }
 .mc-status-msg {
     max-width: 100%;
@@ -654,7 +660,8 @@ html.mc-fs body {
 .mc-fs-toast {
     position: absolute;
     left: 50%;
-    bottom: 20px;
+    top: 12px;
+    z-index: 6;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
     padding: 8px 14px;

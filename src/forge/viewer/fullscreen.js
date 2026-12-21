@@ -128,8 +128,9 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
     // The floating buttons are beside the viewport, not inside it, so a click on them never starts a pan.
     // Fitted until the first zoom says otherwise, so the minimap doesn't flash in.
     const canvas = el('div', 'mc-fs-canvas is-fitted');
-    canvas.append(viewport, floating);
-    root.append(toolbar, canvas, toastEl);
+    // The message shows at the top of the canvas, near Share and Export, where the eye already is.
+    canvas.append(viewport, floating, toastEl);
+    root.append(toolbar, canvas);
     document.body.replaceChildren(root);
     closeBtn.addEventListener('click', close);
 

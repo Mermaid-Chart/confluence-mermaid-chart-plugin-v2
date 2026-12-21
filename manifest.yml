@@ -47,11 +47,11 @@ modules:
       config:
         resource: editor
         title: Insert Mermaid diagram
-        # The size of the search card in the design (19b), so the dialog is just the card over
-        # Confluence's dimmed page. Custom sizes are a Forge Preview feature.
+        # The size of the search card in the design (header, five results), so the dialog is just
+        # the card over Confluence's dimmed page. Custom sizes are a Forge Preview feature.
         viewportSize:
           width: 511px
-          height: 338px
+          height: 502px
         openOnInsert: true
     # "/Recent Mermaid diagram": added with no dialog; the viewer inserts the diagram the user
     # edited last in Mermaid Chart, or opens Create when there is none (src/forge/viewer/main.js).
