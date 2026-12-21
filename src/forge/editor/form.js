@@ -40,9 +40,9 @@ function looksLikeMermaidSource(value) {
   );
 }
 
-// "Insert Mermaid diagram" shows the Mermaid Chart search page (pickerPath), the same search
-// as the Mermaid Chart app. true switches it to the in-dialog DiagramSearch (search.js) instead.
-const useNativeSearch = false;
+// "Insert Mermaid diagram" shows the in-dialog DiagramSearch (search.js, the client's design), whose
+// "Search on Mermaid" opens the Mermaid Chart search page (pickerPath). false shows that page alone.
+const useNativeSearch = true;
 
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
@@ -59,7 +59,7 @@ export function Form({ mcAccessToken, onLogout }) {
   const [saved, setSaved] = useState(null);
   const [searchState, setSearchState] = useState({ busy: false, error: '' });
   const pageIdRef = useRef('');
-  // Set while the editor was opened from the search, so Cancel goes back to it.
+  // Set while Mermaid Chart's search was opened from the in-dialog search, so leaving it goes back.
   const searchDataRef = useRef(null);
   const saveInFlightRef = useRef(false);
   const iframeRef = useRef();
@@ -249,6 +249,25 @@ export function Form({ mcAccessToken, onLogout }) {
   // Mermaid Chart's search focuses its field, but keystrokes reach it only once its frame has focus.
   const focusFrame = (event) => event.currentTarget.focus();
 
+  /** Back from Mermaid Chart's search to the in-dialog search it was opened from; false if it wasn't. */
+  const backToSearch = () => {
+    if (!searchDataRef.current) {
+      return false;
+    }
+    setIframeURL('');
+    dataRef.current = searchDataRef.current;
+    setData(searchDataRef.current);
+    searchDataRef.current = null;
+    setShowSearch(true);
+    return true;
+  };
+
+  const searchOnMermaid = () => {
+    searchDataRef.current = dataRef.current;
+    setShowSearch(false);
+    setIframeURL(buildUrl(pickerPath(insertMacroKey)));
+  };
+
   const onOpenFrame = (url) => {
     setIframeURL(url);
   };
@@ -325,8 +344,10 @@ export function Form({ mcAccessToken, onLogout }) {
         messageType === 'mermaid-chart-confluence-back' &&
         e.data.action === 'navigateBack'
       ) {
-        setIframeURL('');
-        view.close();
+        if (!backToSearch()) {
+          setIframeURL('');
+          view.close();
+        }
         return;
       }
 
@@ -345,12 +366,8 @@ export function Form({ mcAccessToken, onLogout }) {
 
       switch (action) {
         case 'cancel':
-          setIframeURL('');
-          if (searchDataRef.current) {
-            dataRef.current = searchDataRef.current;
-            setData(searchDataRef.current);
-            searchDataRef.current = null;
-            setShowSearch(true);
+          if (!backToSearch()) {
+            setIframeURL('');
           }
           break;
 
@@ -468,21 +485,20 @@ export function Form({ mcAccessToken, onLogout }) {
     }
   };
 
-  // Open: the diagram in the Mermaid Chart editor; its Save inserts it into the page.
+  // Open: the diagram in the full-screen editor, at Large with its title as caption as Insert adds
+  // it (design 20); its Save inserts it into the page, closing it comes back to this search.
   const openResult = async (result) => {
     setSearchState({ busy: true, error: '' });
     try {
-      const diagram = result.saved ? await prepareResult(result) : { ...result.diagram, code: '' };
+      const diagram = result.saved ? await prepareResult(result) : result.diagram;
       if (!diagram) {
         return;
       }
-      searchDataRef.current = dataRef.current;
-      const merged = macroDataFor(diagram);
-      dataRef.current = merged;
-      setData(merged);
-      setSearchState({ busy: false, error: '' });
-      setShowSearch(false);
-      setIframeURL(buildUrl(editorPath(diagram)));
+      const { documentID, projectID, title } = diagram;
+      const opened = await openInFullEditor(
+        editorModalConfig({ documentID, projectID, caption: title || '', size: 'Large' }),
+      );
+      setSearchState({ busy: false, error: opened ? '' : "Couldn't open the diagram. Please try again." });
     } catch (e) {
       console.error({ err: e.message }, 'opening diagram failed');
       setSearchState({ busy: false, error: "Couldn't open the diagram. Please try again." });
@@ -528,6 +544,7 @@ export function Form({ mcAccessToken, onLogout }) {
             setShowSearch(false);
             setIframeURL(buildUrl(pickerPath('mermaid')));
           }}
+          onSearchOnMermaid=${searchOnMermaid}
           onClose=${() => view.close()}
         />
       </div>

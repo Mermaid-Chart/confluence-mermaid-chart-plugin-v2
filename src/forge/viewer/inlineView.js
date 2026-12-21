@@ -132,9 +132,12 @@ export function createInlineView({
         `Mermaid diagram. Drag to move it, hold ${zoomModifierName()} and scroll to zoom.`,
     );
 
+    // Notices that stay (Sync's) sit at the bottom; short messages ("Link copied") show at the top,
+    // near the buttons, as in the full-screen view.
     const statusEl = el('div', 'mc-status');
+    const toastWrap = el('div', 'mc-status mc-status-top');
     const toastEl = el('p', 'mc-status-msg');
-    statusEl.appendChild(toastEl);
+    toastWrap.appendChild(toastEl);
     const toast = createToast(toastEl);
 
     let current = null;
@@ -209,7 +212,7 @@ export function createInlineView({
     // Bottom right, on the box like the badge; shown only while zoomed in (CSS).
     const minimap = createMinimap((x, y) => zoom?.centerOn(x, y));
 
-    box.append(viewport, bars, badge, minimap.element, hint, statusEl);
+    box.append(viewport, bars, badge, minimap.element, hint, statusEl, toastWrap);
     container.replaceChildren(box);
 
     const withZoom = (action) => () => zoom && action(zoom);
@@ -265,12 +268,12 @@ export function createInlineView({
         bindZoomKeys(viewport, zoom);
         let lastWidth = 0;
         new ResizeObserver(() => {
-            // Only the width matters: the height follows from it (and changing it fires this again).
-            if (box.clientWidth === lastWidth) {
-                return;
+            // A new width sets the height. A height change alone (the Settings panel closing) only
+            // refits, else the diagram stays placed for the taller box and is cut off.
+            if (box.clientWidth !== lastWidth) {
+                lastWidth = box.clientWidth;
+                updateHeight();
             }
-            lastWidth = box.clientWidth;
-            updateHeight();
             zoom.onResize();
         }).observe(box);
         updateHeight();
