@@ -93,7 +93,7 @@ export async function signIn() {
  *   error: nothing saved) or another status of syncMessage.
  * @returns {{ sync: (options?: { auto?: boolean, trigger?: string }) => Promise<void> }} `auto`: the
  *   sync on page load, which only reports the reader's own access problems on the button. `sync` also
- *   runs after "Edit" saves in the Mermaid editor (`trigger: 'editorSave'`, for analytics).
+ *   runs after "Edit" saves in the Mermaid editor (`trigger: 'saveDiagram'`, for analytics).
  */
 export function addSyncControl({ slot, status, documentID, pageId, draft, getSince, render }) {
     const button = document.createElement('button');
@@ -137,7 +137,7 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
 
     /** Records what one sync found. The page-load sync counts only when it changed or broke something. */
     const report = (found, trigger) => {
-        if (trigger === 'auto' && (found === 'unchanged' || QUIET_STATUSES.has(found))) {
+        if (trigger === 'autoSync' && (found === 'unchanged' || QUIET_STATUSES.has(found))) {
             return;
         }
         analytics.trackDiagramSynced({
@@ -209,7 +209,7 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
         return QUIET_STATUSES.has(found) ? 'stale' : 'error';
     }
 
-    async function sync({ auto = false, trigger = auto ? 'auto' : 'manual' } = {}) {
+    async function sync({ auto = false, trigger = auto ? 'autoSync' : 'manual' } = {}) {
         if (button.disabled) {
             return;
         }

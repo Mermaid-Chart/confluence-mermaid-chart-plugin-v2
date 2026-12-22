@@ -5,6 +5,16 @@ import { remoteInvoke } from './remote.js';
  * which sends it to Mermaid Chart's /rest-api/plugins/pulse with pluginSource "confluence", as the
  * user's Mermaid Chart account (or this browser's id when they aren't signed in there).
  * Call them once what they record has succeeded.
+ *
+ * Parameters mean the same in every event, and their values are the names Confluence shows:
+ * - command: what the person started from: createMermaidDiagram, insertMermaidDiagram,
+ *   recentMermaidDiagram (the slash commands), createMermaidDiagramFromSelectionWithAI (Mermaid AI from text selected on
+ *   the page, also for its diagram inserted later from the Insert search) or editDiagram (the
+ *   diagram's Edit button)
+ * - trigger: the button that did it: insert, open (Insert / Open in search), insertDiagram,
+ *   saveDiagram (Mermaid Chart editor), saveForThisPage, openInEditor (Mermaid AI dialog), manual
+ *   (the Sync button, which has no label), autoSync (on page load), recentMermaidDiagram (adds the diagram without a dialog)
+ * - source: where it happened: editPage, publishedPage or fullscreen
  */
 
 /** This browser's id, for readers who aren't signed in to Mermaid Chart; '' when storage is blocked. */
@@ -39,49 +49,48 @@ export default {
 
   /**
    * A new diagram is on the page (same name as the other plugins, so cross-plugin reports count it).
-   * props: source (createCommand | insertCommand | recentCommand | aiSelection),
-   * trigger (quickInsert | mermaidChart), size, hasCaption, diagramID
+   * props: command, trigger, source, size, hasCaption, diagramID
    */
   trackDiagramInsert(props) {
     return sendEvent('Plugin diagram insert', 'PLUGIN_DIAGRAM_INSERT', props);
   },
 
-  /** A diagram already on the page was changed. props: as trackDiagramInsert, source pageEdit too. */
+  /** A diagram already on the page was changed. props: as trackDiagramInsert. */
   trackDiagramEdit(props) {
     return sendEvent('Plugin diagram edit', 'PLUGIN_DIAGRAM_EDIT', props);
   },
 
-  /** The Mermaid Chart editor opened on a diagram. props: source, diagramID */
+  /** The Mermaid Chart editor opened on a diagram. props: command, trigger, source, diagramID */
   trackDiagramOpened(props) {
-    return sendEvent('Confluence diagram opened in editor', 'CONFLUENCE_DIAGRAM_OPEN', props);
+    return sendEvent('Confluence diagram opened in editor', 'CONFLUENCE_DIAGRAM_OPENED_IN_EDITOR', props);
   },
 
   /**
-   * Sync finished. props: trigger (manual | auto | editorSave), source (editPage | publishedPage),
+   * Sync finished. props: trigger (manual | autoSync | saveDiagram), source,
    * action (updated | unchanged | invalid | …, what the sync found), diagramID
    */
   trackDiagramSynced(props) {
-    return sendEvent('Confluence diagram synced', 'CONFLUENCE_DIAGRAM_SYNC', props);
+    return sendEvent('Confluence diagram synced', 'CONFLUENCE_DIAGRAM_SYNCED', props);
   },
 
   /**
    * A diagram's own settings were saved. props: changedSettings (size | caption | autoSync),
-   * size, hasCaption, autoSync, source (editPage | publishedPage), diagramID
+   * size, hasCaption, autoSync, source, diagramID
    */
   trackDiagramSettingsChanged(props) {
-    return sendEvent('Confluence diagram settings changed', 'CONFLUENCE_DIAGRAM_SETTINGS', props);
+    return sendEvent('Confluence diagram settings changed', 'CONFLUENCE_DIAGRAM_SETTINGS_CHANGED', props);
   },
 
-  /** The diagram's link was copied. props: source (page | fullscreen), diagramID */
+  /** The diagram's link was copied with Share. props: source, diagramID */
   trackDiagramShared(props) {
-    return sendEvent('Confluence diagram shared', 'CONFLUENCE_DIAGRAM_SHARE', props);
+    return sendEvent('Confluence diagram shared', 'CONFLUENCE_DIAGRAM_SHARED', props);
   },
 
   /**
-   * Mermaid AI answered a prompt. props: aiAction (generate | improve), aiProvider, status
-   * (success | error), errorType, limitType
+   * Mermaid AI answered a prompt. props: command, source, aiAction (generate | improve),
+   * aiProvider, status (success | error), errorType, limitType
    */
   trackAiDiagramGenerated(props) {
-    return sendEvent('Confluence AI diagram generated', 'CONFLUENCE_AI_DIAGRAM', props);
+    return sendEvent('Confluence AI diagram generated', 'CONFLUENCE_AI_DIAGRAM_GENERATED', props);
   },
 };

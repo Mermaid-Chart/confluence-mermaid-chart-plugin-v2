@@ -112,7 +112,7 @@ function toolButton({ icon, label, title = label, text, className }) {
 
 /**
  * @param {{ documentID?: string, className: string, withLabel?: boolean, toast: { show: Function }, source: string }} options
- *   `source`: where the button is ('page' or 'fullscreen'), for analytics
+ *   `source`: where the button is ('editPage', 'publishedPage' or 'fullscreen'), for analytics
  * @returns {HTMLButtonElement|null} null when the macro has no Mermaid Chart diagram to link to
  */
 export function createShareControl({ documentID, className, withLabel = false, toast, source }) {

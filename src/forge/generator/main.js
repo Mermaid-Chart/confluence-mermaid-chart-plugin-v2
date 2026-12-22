@@ -63,6 +63,9 @@ const GENERATE_MESSAGES = {
   ...OPEN_MESSAGES,
 };
 
+// For analytics: this dialog is "Create Mermaid diagram" on text selected on the published page.
+const AI_COMMAND = { command: 'createMermaidDiagramFromSelectionWithAI', source: 'publishedPage' };
+
 class GenerateError extends Error {
   constructor(status, upgradeUrl) {
     super(GENERATE_MESSAGES[status] ?? 'Mermaid AI could not draw a diagram right now.');
@@ -389,7 +392,7 @@ function App({ initialContext, inModal }) {
         throw new Error('The diagram has a syntax error. Fix it under Show code, or try again.');
       }
       setPhase('ready');
-      analytics.trackAiDiagramGenerated({ aiAction, aiProvider: 'mermaidAI', status: 'success' });
+      analytics.trackAiDiagramGenerated({ ...AI_COMMAND, aiAction, aiProvider: 'mermaidAI', status: 'success' });
       return true;
     } catch (e) {
       // GenerateError carries Mermaid AI's status (signed-out, ai-credits, no-diagram, …).
@@ -400,6 +403,7 @@ function App({ initialContext, inModal }) {
         errorType = e.status;
       }
       analytics.trackAiDiagramGenerated({
+        ...AI_COMMAND,
         aiAction,
         aiProvider: 'mermaidAI',
         status: 'error',
@@ -551,8 +555,8 @@ function App({ initialContext, inModal }) {
         keptRef.current = true;
         // Awaited: the reload below would cut it off. Size and caption as aiDiagramConfig sets them.
         await analytics.trackDiagramInsert({
-          source: 'aiSelection',
-          trigger: diagramNow ? 'mermaidChart' : 'quickInsert',
+          ...AI_COMMAND,
+          trigger: diagramNow ? 'insertDiagram' : 'saveForThisPage',
           size: 'Large',
           hasCaption: Boolean(adding.title),
           diagramID: result.documentID,
@@ -674,14 +678,14 @@ function App({ initialContext, inModal }) {
             closeOnOverlayClick: false,
             onClose: (payload) => refreshAfterEditor(payload, result.documentID, { code, title }),
           }).open();
-          analytics.trackDiagramOpened({ source: 'aiSelection', diagramID: result.documentID });
+          analytics.trackDiagramOpened({ ...AI_COMMAND, trigger: 'openInEditor', diagramID: result.documentID });
           return;
         } catch (e) {
           console.error({ err: e.message }, 'opening the editor over the dialog failed; using a new tab');
         }
       }
       router.open(result.editUrl);
-      analytics.trackDiagramOpened({ source: 'aiSelection', diagramID: result.documentID });
+      analytics.trackDiagramOpened({ ...AI_COMMAND, trigger: 'openInEditor', diagramID: result.documentID });
       setNote({ text: 'Opened in Mermaid Chart and saved for this page. Type /mermaid to add it with your edits.', error: false });
     } catch (e) {
       setNote({ text: e.message || "Couldn't open the diagram in the editor.", error: true });

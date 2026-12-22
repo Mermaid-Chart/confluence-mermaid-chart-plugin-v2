@@ -136,8 +136,9 @@ async function openEditor() {
             // A new macro here is "Recent Mermaid diagram" that fell back to the editor.
             const trackSaved = page.config.documentID ? analytics.trackDiagramEdit : analytics.trackDiagramInsert;
             const props = {
-                source: page.config.documentID ? 'pageEdit' : 'recentCommand',
-                trigger: 'mermaidChart',
+                command: page.config.documentID ? 'editDiagram' : 'recentMermaidDiagram',
+                trigger: page.config.documentID ? 'saveDiagram' : 'insertDiagram',
+                source: page.isEditing ? 'editPage' : 'publishedPage',
                 size: payload.config?.size,
                 hasCaption: Boolean(payload.config?.caption),
                 diagramID: payload.config?.documentID,
@@ -146,7 +147,7 @@ async function openEditor() {
                 saveToDraft(payload.config).then((saved) => saved && trackSaved(props));
             } else {
                 trackSaved(props);
-                page.sync?.({ trigger: 'editorSave' });
+                page.sync?.({ trigger: 'saveDiagram' });
             }
         },
     }).open();
@@ -222,9 +223,11 @@ async function insertRecentDiagram() {
                     updatedAt: String(Date.now()),
                 };
                 await writeDraft(config);
+                // The command adds it itself: no dialog, no button.
                 analytics.trackDiagramInsert({
-                    source: 'recentCommand',
-                    trigger: 'quickInsert',
+                    command: 'recentMermaidDiagram',
+                    trigger: 'recentMermaidDiagram',
+                    source: 'editPage',
                     size: config.size,
                     hasCaption: Boolean(config.caption),
                     diagramID: config.documentID,
@@ -386,6 +389,8 @@ function mountPage() {
         // diagram is drawn when fitted, as the page has always shown it.
         maxFitWidth: resolveSizeWidth(page.config.size),
         documentID: page.config.documentID,
+        // Where Share is, for analytics.
+        source: page.isEditing ? 'editPage' : 'publishedPage',
         // "Edit" beside Share: in the page editor, and on the published page for people who can
         // save the diagram into it (the same people as Sync). Anonymous readers get no Edit.
         openEditor: page.isEditing || page.canSync ? openEditor : undefined,

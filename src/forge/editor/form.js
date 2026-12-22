@@ -45,8 +45,10 @@ function looksLikeMermaidSource(value) {
 // "Search on Mermaid" opens the Mermaid Chart search page (pickerPath). false shows that page alone.
 const useNativeSearch = true;
 
-// Which slash command the diagram came from, for analytics; "Create Mermaid diagram" otherwise.
-const COMMAND_SOURCES = { [insertMacroKey]: 'insertCommand', [recentMacroKey]: 'recentCommand' };
+// The slash command this macro came from, for analytics; "Create Mermaid diagram" otherwise.
+const COMMANDS = { [insertMacroKey]: 'insertMermaidDiagram', [recentMacroKey]: 'recentMermaidDiagram' };
+// A search row saved from the Mermaid AI dialog ("Save for this page"): counted as that command.
+const searchCommand = (result) => (result.saved ? 'createMermaidDiagramFromSelectionWithAI' : 'insertMermaidDiagram');
 
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
@@ -71,15 +73,16 @@ export function Form({ mcAccessToken, onLogout }) {
   const fromPageRef = useRef(false);
   // The signed-in Confluence user: a diagram they add follows their global auto-sync (macroAdf isAutoSyncOn).
   const accountIdRef = useRef('');
-  // For analytics: the macro had a diagram when opened (an edit, not an insert), and where it came from.
+  // For analytics: the macro had a diagram when opened (an edit, not an insert), and its command.
   const editingRef = useRef(false);
-  const sourceRef = useRef('createCommand');
+  const commandRef = useRef('createMermaidDiagram');
 
-  /** Records the diagram saved into the macro; `trigger`: our own Insert, or a Mermaid Chart page's Save. */
+  /** Records the diagram saved into the macro; `trigger`: search's Insert, else the Mermaid Chart editor's button. */
   const trackSaved = (config, trigger) =>
     (editingRef.current ? analytics.trackDiagramEdit : analytics.trackDiagramInsert)({
-      source: sourceRef.current,
-      trigger,
+      command: commandRef.current,
+      trigger: trigger ?? (editingRef.current ? 'saveDiagram' : 'insertDiagram'),
+      source: 'editPage',
       size: config.size,
       hasCaption: Boolean(config.caption),
       diagramID: config.documentID,
@@ -96,7 +99,7 @@ export function Form({ mcAccessToken, onLogout }) {
     dataRef.current = data;
   }, [data]);
 
-  const saveDiagram = async (trigger = 'mermaidChart') => {
+  const saveDiagram = async (trigger) => {
     if (saveInFlightRef.current) {
       return;
     }
@@ -229,7 +232,7 @@ export function Form({ mcAccessToken, onLogout }) {
           // The diagram stays with whoever added it, as when it is edited in this dialog.
           const owner = base.ownerAccountId ? { ownerAccountId: base.ownerAccountId } : {};
           const config = { ...base, ...payload.config, ...owner };
-          trackSaved(config, 'mermaidChart');
+          trackSaved(config);
           view.submit({ config }).catch((error) => {
             console.error({ err: error.message }, 'Inserting the diagram from the full editor failed');
           });
@@ -265,7 +268,12 @@ export function Form({ mcAccessToken, onLogout }) {
     });
     const title = prepared?.status === 'ready' ? prepared.diagram?.title : '';
     if (await openInFullEditor({ ...config, caption: title || '', size: 'Large' })) {
-      analytics.trackDiagramOpened({ source: sourceRef.current, diagramID: config.documentID });
+      analytics.trackDiagramOpened({
+        command: commandRef.current,
+        trigger: 'open',
+        source: 'editPage',
+        diagramID: config.documentID,
+      });
     }
   };
 
@@ -286,7 +294,7 @@ export function Form({ mcAccessToken, onLogout }) {
   };
 
   const searchOnMermaid = () => {
-    sourceRef.current = 'insertCommand';
+    commandRef.current = 'insertMermaidDiagram';
     searchDataRef.current = dataRef.current;
     setShowSearch(false);
     setIframeURL(buildUrl(pickerPath(insertMacroKey)));
@@ -301,7 +309,7 @@ export function Form({ mcAccessToken, onLogout }) {
       const context = await view.getContext();
       accountIdRef.current = context?.accountId ?? '';
       setModuleKey(context?.moduleKey);
-      sourceRef.current = COMMAND_SOURCES[context?.moduleKey] ?? 'createCommand';
+      commandRef.current = COMMANDS[context?.moduleKey] ?? 'createMermaidDiagram';
       const modal = context?.extension?.modal;
       fromPageRef.current = modal?.mode === EDIT_FROM_PAGE_MODE;
       const config = (fromPageRef.current ? modal.config : context?.extension?.config) || {};
@@ -502,10 +510,9 @@ export function Form({ mcAccessToken, onLogout }) {
       const merged = macroDataFor(diagram);
       dataRef.current = merged;
       setData(merged);
-      // The in-dialog search belongs to "Insert Mermaid diagram"; its first row may be the AI one.
-      sourceRef.current = result.saved ? 'aiSelection' : 'insertCommand';
+      commandRef.current = searchCommand(result);
       // On success the editor closes; on failure saveDiagram has already told the user.
-      await saveDiagram('quickInsert');
+      await saveDiagram('insert');
       setSearchState({ busy: false, error: '' });
     } catch (e) {
       console.error({ err: e.message }, 'inserting diagram failed');
@@ -523,13 +530,12 @@ export function Form({ mcAccessToken, onLogout }) {
         return;
       }
       const { documentID, projectID, title } = diagram;
-      // The in-dialog search belongs to "Insert Mermaid diagram"; its first row may be the AI one.
-      sourceRef.current = result.saved ? 'aiSelection' : 'insertCommand';
+      commandRef.current = searchCommand(result);
       const opened = await openInFullEditor(
         editorModalConfig({ documentID, projectID, caption: title || '', size: 'Large' }),
       );
       if (opened) {
-        analytics.trackDiagramOpened({ source: sourceRef.current, diagramID: documentID });
+        analytics.trackDiagramOpened({ command: commandRef.current, trigger: 'open', source: 'editPage', diagramID: documentID });
       }
       setSearchState({ busy: false, error: opened ? '' : "Couldn't open the diagram. Please try again." });
     } catch (e) {
