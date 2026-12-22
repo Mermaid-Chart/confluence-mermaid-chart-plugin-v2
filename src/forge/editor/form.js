@@ -5,7 +5,8 @@ import { Modal, view } from '@forge/bridge';
 import { Diagram } from './diagram.js';
 import { drawingInfo, remoteInvoke } from './remote.js';
 import { DiagramSearch } from './search.js';
-import { buildFrameUrl, editorPath, insertMacroKey, pickerPath } from '../../../utils/frameUrl.js';
+import { buildFrameUrl, editorPath, insertMacroKey, pickerPath, recentMacroKey } from '../../../utils/frameUrl.js';
+import analytics from './analytics.js';
 import { EDIT_FROM_PAGE_MODE, editorModalConfig, openEditorConfig } from '../../../shared/js/editorModal.js';
 import { autoSyncValueMessage } from '../../../shared/js/macroAdf.js';
 import { renderDiagram } from '../viewer/theme.js';
@@ -44,6 +45,9 @@ function looksLikeMermaidSource(value) {
 // "Search on Mermaid" opens the Mermaid Chart search page (pickerPath). false shows that page alone.
 const useNativeSearch = true;
 
+// Which slash command the diagram came from, for analytics; "Create Mermaid diagram" otherwise.
+const COMMAND_SOURCES = { [insertMacroKey]: 'insertCommand', [recentMacroKey]: 'recentCommand' };
+
 const dropNulls = (obj) =>
   Object.fromEntries(Object.entries(obj).filter(([, value]) => value != null));
 
@@ -67,6 +71,19 @@ export function Form({ mcAccessToken, onLogout }) {
   const fromPageRef = useRef(false);
   // The signed-in Confluence user: a diagram they add follows their global auto-sync (macroAdf isAutoSyncOn).
   const accountIdRef = useRef('');
+  // For analytics: the macro had a diagram when opened (an edit, not an insert), and where it came from.
+  const editingRef = useRef(false);
+  const sourceRef = useRef('createCommand');
+
+  /** Records the diagram saved into the macro; `trigger`: our own Insert, or a Mermaid Chart page's Save. */
+  const trackSaved = (config, trigger) =>
+    (editingRef.current ? analytics.trackDiagramEdit : analytics.trackDiagramInsert)({
+      source: sourceRef.current,
+      trigger,
+      size: config.size,
+      hasCaption: Boolean(config.caption),
+      diagramID: config.documentID,
+    });
 
   const buildUrl = (pathname) => buildFrameUrl(window.MC_BASE_URL, mcAccessToken, pathname);
 
@@ -79,7 +96,7 @@ export function Form({ mcAccessToken, onLogout }) {
     dataRef.current = data;
   }, [data]);
 
-  const saveDiagram = async () => {
+  const saveDiagram = async (trigger = 'mermaidChart') => {
     if (saveInFlightRef.current) {
       return;
     }
@@ -163,6 +180,8 @@ export function Form({ mcAccessToken, onLogout }) {
         // Opened by "Edit" on the page: the page saves it (into the draft, or Sync on a published page).
         await view.close({ saved: true, config: macroParams });
       } else {
+        // Sent first: the dialog closes on submit. Everything that could fail is done.
+        trackSaved(macroParams, trigger);
         await view.submit({ config: macroParams });
       }
     } catch (error) {
@@ -209,7 +228,9 @@ export function Form({ mcAccessToken, onLogout }) {
         if (payload?.saved) {
           // The diagram stays with whoever added it, as when it is edited in this dialog.
           const owner = base.ownerAccountId ? { ownerAccountId: base.ownerAccountId } : {};
-          view.submit({ config: { ...base, ...payload.config, ...owner } }).catch((error) => {
+          const config = { ...base, ...payload.config, ...owner };
+          trackSaved(config, 'mermaidChart');
+          view.submit({ config }).catch((error) => {
             console.error({ err: error.message }, 'Inserting the diagram from the full editor failed');
           });
         } else if (closeIfCancelled) {
@@ -243,7 +264,9 @@ export function Form({ mcAccessToken, onLogout }) {
       return null;
     });
     const title = prepared?.status === 'ready' ? prepared.diagram?.title : '';
-    await openInFullEditor({ ...config, caption: title || '', size: 'Large' });
+    if (await openInFullEditor({ ...config, caption: title || '', size: 'Large' })) {
+      analytics.trackDiagramOpened({ source: sourceRef.current, diagramID: config.documentID });
+    }
   };
 
   // Mermaid Chart's search focuses its field, but keystrokes reach it only once its frame has focus.
@@ -263,6 +286,7 @@ export function Form({ mcAccessToken, onLogout }) {
   };
 
   const searchOnMermaid = () => {
+    sourceRef.current = 'insertCommand';
     searchDataRef.current = dataRef.current;
     setShowSearch(false);
     setIframeURL(buildUrl(pickerPath(insertMacroKey)));
@@ -277,6 +301,7 @@ export function Form({ mcAccessToken, onLogout }) {
       const context = await view.getContext();
       accountIdRef.current = context?.accountId ?? '';
       setModuleKey(context?.moduleKey);
+      sourceRef.current = COMMAND_SOURCES[context?.moduleKey] ?? 'createCommand';
       const modal = context?.extension?.modal;
       fromPageRef.current = modal?.mode === EDIT_FROM_PAGE_MODE;
       const config = (fromPageRef.current ? modal.config : context?.extension?.config) || {};
@@ -299,6 +324,7 @@ export function Form({ mcAccessToken, onLogout }) {
 
       setData(next);
       dataRef.current = next;
+      editingRef.current = Boolean(params.documentID);
 
       // A new "Insert" macro searches the user's diagrams, a saved one for this page first.
       const pageId = context?.extension?.content?.id;
@@ -476,8 +502,10 @@ export function Form({ mcAccessToken, onLogout }) {
       const merged = macroDataFor(diagram);
       dataRef.current = merged;
       setData(merged);
+      // The in-dialog search belongs to "Insert Mermaid diagram"; its first row may be the AI one.
+      sourceRef.current = result.saved ? 'aiSelection' : 'insertCommand';
       // On success the editor closes; on failure saveDiagram has already told the user.
-      await saveDiagram();
+      await saveDiagram('quickInsert');
       setSearchState({ busy: false, error: '' });
     } catch (e) {
       console.error({ err: e.message }, 'inserting diagram failed');
@@ -495,9 +523,14 @@ export function Form({ mcAccessToken, onLogout }) {
         return;
       }
       const { documentID, projectID, title } = diagram;
+      // The in-dialog search belongs to "Insert Mermaid diagram"; its first row may be the AI one.
+      sourceRef.current = result.saved ? 'aiSelection' : 'insertCommand';
       const opened = await openInFullEditor(
         editorModalConfig({ documentID, projectID, caption: title || '', size: 'Large' }),
       );
+      if (opened) {
+        analytics.trackDiagramOpened({ source: sourceRef.current, diagramID: documentID });
+      }
       setSearchState({ busy: false, error: opened ? '' : "Couldn't open the diagram. Please try again." });
     } catch (e) {
       console.error({ err: e.message }, 'opening diagram failed');

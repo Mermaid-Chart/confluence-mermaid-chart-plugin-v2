@@ -1,5 +1,6 @@
 import { router } from '@forge/bridge';
 import { remoteInvoke } from '../editor/remote.js';
+import analytics from '../editor/analytics.js';
 import './sync.css';
 
 const SYNC_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9M2.5 8a5.5 5.5 0 0 1 9.4-3.9M12.5 1.5v2.6H9.9M3.5 14.5v-2.6h2.6"/></svg>';
@@ -68,6 +69,7 @@ export async function signIn() {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         try {
             await remoteInvoke(`/forge/check_token?state=${encodeURIComponent(init.loginState)}`);
+            analytics.trackConnectToMermaidChart();
             return;
         } catch {
             // 404 until the user finishes signing in.
@@ -89,9 +91,9 @@ export async function signIn() {
  *   unchanged diagram). `render` takes the backend's `synced` answer and resolves to 'updated',
  *   'unchanged', 'unsaved' (shown, but the reader can't edit the page), 'invalid' (the code has an
  *   error: nothing saved) or another status of syncMessage.
- * @returns {{ sync: (options?: { auto?: boolean }) => Promise<void> }} `auto`: the sync on page load,
- *   which only reports the reader's own access problems on the button. `sync` also runs after "Edit"
- *   saves in the Mermaid editor.
+ * @returns {{ sync: (options?: { auto?: boolean, trigger?: string }) => Promise<void> }} `auto`: the
+ *   sync on page load, which only reports the reader's own access problems on the button. `sync` also
+ *   runs after "Edit" saves in the Mermaid editor (`trigger: 'editorSave'`, for analytics).
  */
 export function addSyncControl({ slot, status, documentID, pageId, draft, getSince, render }) {
     const button = document.createElement('button');
@@ -115,21 +117,35 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
     // Saving the page can make Confluence reload this frame before Sync's reply arrives, so
     // remember a Sync in progress and let the reloaded frame say the diagram was updated.
     const pendingKey = `mc-sync:${pageId}:${documentID}`;
-    const markSyncing = () => {
+    const markSyncing = (trigger) => {
         try {
-            sessionStorage.setItem(pendingKey, String(Date.now()));
+            sessionStorage.setItem(pendingKey, JSON.stringify({ at: Date.now(), trigger }));
         } catch {
             // Storage is blocked in this frame: the reloaded frame just shows no message.
         }
     };
+    /** The trigger of a Sync started in the last minute ('' if none), forgotten once read. */
     const takeRecentSync = () => {
         try {
-            const startedAt = Number(sessionStorage.getItem(pendingKey));
+            const { at, trigger } = JSON.parse(sessionStorage.getItem(pendingKey) || '{}');
             sessionStorage.removeItem(pendingKey);
-            return startedAt > 0 && Date.now() - startedAt < 60_000;
+            return at > 0 && Date.now() - at < 60_000 ? String(trigger || 'manual') : '';
         } catch {
-            return false;
+            return '';
         }
+    };
+
+    /** Records what one sync found. The page-load sync counts only when it changed or broke something. */
+    const report = (found, trigger) => {
+        if (trigger === 'auto' && (found === 'unchanged' || QUIET_STATUSES.has(found))) {
+            return;
+        }
+        analytics.trackDiagramSynced({
+            trigger,
+            source: draft ? 'editPage' : 'publishedPage',
+            action: found,
+            diagramID: documentID,
+        });
     };
 
     let hideTimer;
@@ -173,11 +189,7 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
     window.addEventListener('blur', dismiss);
 
     /** Shows what one sync found; returns the button state. */
-    async function settle(result, auto) {
-        let found = result?.status ?? 'error';
-        if (found === 'synced') {
-            found = await render(result, { auto });
-        }
+    function settle(found, auto) {
         if (found === 'updated') {
             showNotice('updated');
             return 'ok';
@@ -197,7 +209,7 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
         return QUIET_STATUSES.has(found) ? 'stale' : 'error';
     }
 
-    async function sync({ auto = false } = {}) {
+    async function sync({ auto = false, trigger = auto ? 'auto' : 'manual' } = {}) {
         if (button.disabled) {
             return;
         }
@@ -208,21 +220,23 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
             showNotice('syncing');
         }
         if (!draft) {
-            markSyncing();
+            markSyncing(trigger);
         }
         let state = 'error';
+        let found = 'error';
         try {
             const result = await fetchLatest(documentID, auto ? getSince() : '');
-            state = await settle(result, auto);
-            // The save finished in this frame, so it showed the result itself.
-            takeRecentSync();
+            found = result?.status === 'synced' ? await render(result, { auto }) : (result?.status ?? 'error');
+            state = settle(found, auto);
         } catch (error) {
-            takeRecentSync();
             console.error({ err: error.message }, 'Sync failed');
             if (!auto) {
                 showNotice('error');
             }
         } finally {
+            // The save finished in this frame, so it showed (and records) the result itself.
+            takeRecentSync();
+            report(found, trigger);
             button.disabled = false;
             button.classList.remove('is-syncing');
             setState(state);
@@ -232,8 +246,10 @@ export function addSyncControl({ slot, status, documentID, pageId, draft, getSin
     button.addEventListener('click', () => sync());
 
     // Confluence reloaded this frame after Sync saved the page.
-    if (takeRecentSync()) {
+    const reloadedAfter = takeRecentSync();
+    if (reloadedAfter) {
         showNotice('updated');
+        report('updated', reloadedAfter);
     }
     return { sync };
 }

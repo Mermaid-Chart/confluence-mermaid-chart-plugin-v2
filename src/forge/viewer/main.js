@@ -10,10 +10,11 @@ import { isAutoSyncOn, withMacroConfig } from '../../../shared/js/macroAdf.js';
 import { FULLSCREEN_MODE, THEME_PICKED_EVENT, renderFullscreen } from './fullscreen.js';
 import { createInlineView } from './inlineView.js';
 import { addSyncControl } from './sync.js';
-import { addSettingsControl } from './settings.js';
+import { addSettingsControl, sizeName } from './settings.js';
 import { encodeDiagram, saveDiagramToPage } from '../../../utils/confluencePage.js';
 import { recentMacroKey } from '../../../utils/frameUrl.js';
 import { remoteInvoke } from '../editor/remote.js';
+import analytics from '../editor/analytics.js';
 import { diagramVersion, loadPageTheme, propertiesPath, savePageTheme } from './pageThemes.js';
 import { isDarkTheme, preloadTheming, renderDiagram, renderThemed, sourceTitle } from './theme.js';
 import '../../../shared/css/general.css';
@@ -132,10 +133,20 @@ async function openEditor() {
             if (!payload?.saved) {
                 return;
             }
+            // A new macro here is "Recent Mermaid diagram" that fell back to the editor.
+            const trackSaved = page.config.documentID ? analytics.trackDiagramEdit : analytics.trackDiagramInsert;
+            const props = {
+                source: page.config.documentID ? 'pageEdit' : 'recentCommand',
+                trigger: 'mermaidChart',
+                size: payload.config?.size,
+                hasCaption: Boolean(payload.config?.caption),
+                diagramID: payload.config?.documentID,
+            };
             if (page.isEditing) {
-                saveToDraft(payload.config);
+                saveToDraft(payload.config).then((saved) => saved && trackSaved(props));
             } else {
-                page.sync?.();
+                trackSaved(props);
+                page.sync?.({ trigger: 'editorSave' });
             }
         },
     }).open();
@@ -211,6 +222,13 @@ async function insertRecentDiagram() {
                     updatedAt: String(Date.now()),
                 };
                 await writeDraft(config);
+                analytics.trackDiagramInsert({
+                    source: 'recentCommand',
+                    trigger: 'quickInsert',
+                    size: config.size,
+                    hasCaption: Boolean(config.caption),
+                    diagramID: config.documentID,
+                });
                 image.innerHTML = '';
                 page.config = config;
                 mountPage();
@@ -283,6 +301,21 @@ async function saveSettings(input) {
     } catch (error) {
         console.error({ err: error?.message }, 'Saving the diagram settings failed');
         return "Couldn't save the settings. Please try again.";
+    }
+    const changedSettings = [
+        settings.size !== sizeName(page.config.size) && 'size',
+        settings.caption !== (page.config.caption || '') && 'caption',
+        settings.autoSync !== isAutoSyncOn(page.config, page.owner) && 'autoSync',
+    ].filter(Boolean);
+    if (changedSettings.length) {
+        analytics.trackDiagramSettingsChanged({
+            source: page.isEditing ? 'editPage' : 'publishedPage',
+            changedSettings,
+            size: settings.size,
+            hasCaption: Boolean(settings.caption),
+            autoSync: settings.autoSync,
+            diagramID: page.config.documentID,
+        });
     }
     page.config = { ...page.config, ...settings };
     document.getElementById('caption').innerText = settings.caption;

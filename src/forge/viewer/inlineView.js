@@ -171,7 +171,7 @@ export function createInlineView({
     updated.hidden = true;
     const syncSlot = el('span', 'mc-bar-group mc-sync-slot');
     const settingsSlot = el('span', 'mc-bar-group mc-settings-slot');
-    const share = createShareControl({ documentID, className: 'mc-bar-btn mc-bar-outline', withLabel: true, toast });
+    const share = createShareControl({ documentID, className: 'mc-bar-btn mc-bar-outline', withLabel: true, toast, source: 'page' });
     const edit = openEditor
         ? createEditControl({ className: 'mc-bar-btn mc-bar-primary', toast, text: 'Edit', openEditor })
         : null;
