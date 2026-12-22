@@ -17,6 +17,7 @@ import { installSvgSanitizer } from '../../../shared/js/imageUtils.js';
 import { diagramTypeLabel } from '../../../utils/aiPrompt.js';
 import { sanitizeSvgRoot } from '../../../shared/js/imageUtils.js';
 import { drawingInfo, remoteInvoke } from '../editor/remote.js';
+import analytics from '../editor/analytics.js';
 import { renderDiagram } from '../viewer/theme.js';
 import { buildFrameUrl } from '../../../utils/frameUrl.js';
 import { signIn } from '../viewer/sync.js';
@@ -61,6 +62,9 @@ const GENERATE_MESSAGES = {
   'no-diagram': 'Mermaid AI answered without a diagram. Add more detail below and try again.',
   ...OPEN_MESSAGES,
 };
+
+// For analytics: this dialog is "Create Mermaid diagram" on text selected on the published page.
+const AI_COMMAND = { command: 'createMermaidDiagramFromSelectionWithAI', source: 'publishedPage' };
 
 class GenerateError extends Error {
   constructor(status, upgradeUrl) {
@@ -342,6 +346,9 @@ function App({ initialContext, inModal }) {
   /** Asks Mermaid AI for a diagram; `current` set means "update this one with the prompt". */
   const generate = async ({ text, request, current }) => {
     lastRequestRef.current = { text, request, current };
+    // For analytics: a first draft, or a follow-up prompt that changes it.
+    const aiAction = current ? 'improve' : 'generate';
+    let syntaxError = false;
     setPhase('generating');
     setFailure('');
     setBlocked({ reason: '', upgradeUrl: '' });
@@ -381,11 +388,28 @@ function App({ initialContext, inModal }) {
       if (result.error) {
         // Keep the code so the user can fix it under Show code.
         setShowCode(true);
+        syntaxError = true;
         throw new Error('The diagram has a syntax error. Fix it under Show code, or try again.');
       }
       setPhase('ready');
+      analytics.trackAiDiagramGenerated({ ...AI_COMMAND, aiAction, aiProvider: 'mermaidAI', status: 'success' });
       return true;
     } catch (e) {
+      // GenerateError carries Mermaid AI's status (signed-out, ai-credits, no-diagram, …).
+      let errorType = 'error';
+      if (syntaxError) {
+        errorType = 'syntax-error';
+      } else if (e instanceof GenerateError && e.status) {
+        errorType = e.status;
+      }
+      analytics.trackAiDiagramGenerated({
+        ...AI_COMMAND,
+        aiAction,
+        aiProvider: 'mermaidAI',
+        status: 'error',
+        errorType,
+        ...(errorType === 'ai-credits' && { limitType: 'aiCredits' }),
+      });
       if (e.status === 'signed-out') {
         setBlocked({ reason: 'signin', upgradeUrl: '' });
       } else if (e.status === 'ai-credits') {
@@ -529,6 +553,14 @@ function App({ initialContext, inModal }) {
       }
       if (result?.status === 'inserted') {
         keptRef.current = true;
+        // Awaited: the reload below would cut it off. Size and caption as aiDiagramConfig sets them.
+        await analytics.trackDiagramInsert({
+          ...AI_COMMAND,
+          trigger: diagramNow ? 'insertDiagram' : 'saveForThisPage',
+          size: 'Large',
+          hasCaption: Boolean(adding.title),
+          diagramID: result.documentID,
+        });
         showFlag({
           id: `mermaid-inserted-${Date.now()}`,
           title: 'Diagram added to the page.',
@@ -646,12 +678,14 @@ function App({ initialContext, inModal }) {
             closeOnOverlayClick: false,
             onClose: (payload) => refreshAfterEditor(payload, result.documentID, { code, title }),
           }).open();
+          analytics.trackDiagramOpened({ ...AI_COMMAND, trigger: 'openInEditor', diagramID: result.documentID });
           return;
         } catch (e) {
           console.error({ err: e.message }, 'opening the editor over the dialog failed; using a new tab');
         }
       }
       router.open(result.editUrl);
+      analytics.trackDiagramOpened({ ...AI_COMMAND, trigger: 'openInEditor', diagramID: result.documentID });
       setNote({ text: 'Opened in Mermaid Chart and saved for this page. Type /mermaid to add it with your edits.', error: false });
     } catch (e) {
       setNote({ text: e.message || "Couldn't open the diagram in the editor.", error: true });

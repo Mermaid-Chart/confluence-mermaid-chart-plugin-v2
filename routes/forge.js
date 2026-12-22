@@ -241,6 +241,36 @@ export default function forgeRoutes(app, mermaidAPI) {
     return fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
   };
 
+  // The events of src/forge/editor/analytics.js: sent to Mermaid Chart's plugin pulse as the user's
+  // Mermaid Chart account, or as the browser's `anonymousID` when they aren't signed in there.
+  app.post('/forge/track', requireForgeInvocation, async (req, res) => {
+    const { eventName, eventID, props, anonymousID } = req.body ?? {};
+    const token = await userMcToken(req).catch(() => '');
+    const user = token ? await mermaidAPI.getUser(token).catch(() => null) : null;
+    const analyticsID = user?.analyticsID || anonymousID;
+    if (typeof eventName !== 'string' || typeof eventID !== 'string' || !/^[\w-]{1,64}$/.test(String(analyticsID ?? ''))) {
+      return res.status(400).json({ error: 'invalid event' });
+    }
+    try {
+      const response = await fetch(`${MC_BASE_URL}/rest-api/plugins/pulse`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(props && typeof props === 'object' ? props : {}),
+          analyticsID,
+          eventName,
+          eventID,
+          pluginSource: 'confluence',
+          userLoginState: Boolean(user),
+        }),
+      });
+      return res.json({ status: response.ok ? 'sent' : 'refused' });
+    } catch (e) {
+      console.error({ err: e.message, eventName }, 'analytics event failed');
+      return res.status(502).json({ error: 'analytics event failed' });
+    }
+  });
+
   /**
    * A kept draft gets the dialog's code (it may have been edited under Show code) and stops
    * being a draft. Once the editor has opened it, it is no longer a draft, so the editor's

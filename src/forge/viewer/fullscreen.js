@@ -100,7 +100,7 @@ export function renderFullscreen(extension, { theme: confluenceTheme } = {}) {
     });
     const documentID = modal.documentID || config.documentID;
     // The same Share as on the page: copies the diagram's link in Mermaid Chart.
-    const shareControl = createShareControl({ documentID, className: 'mc-fs-btn', toast: toaster });
+    const shareControl = createShareControl({ documentID, className: 'mc-fs-btn', toast: toaster, source: 'fullscreen' });
     const floating = el('div', 'mc-fs-float');
     floating.setAttribute('role', 'toolbar');
     floating.setAttribute('aria-label', 'Diagram theme, export and share');

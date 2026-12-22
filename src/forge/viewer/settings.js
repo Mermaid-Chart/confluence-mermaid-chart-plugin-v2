@@ -10,7 +10,7 @@ import './settings.css';
 const SIZES = ['Extra Small', 'Small', 'Medium', 'Large', 'Extra Large'];
 // Lowercase keys some older macros were saved with (shared/js/constatnts.js IMAGE_SIZES).
 const LEGACY_SIZES = { xs: 'Extra Small', small: 'Small', medium: 'Medium', large: 'Large', xl: 'Extra Large' };
-const sizeName = (size) => LEGACY_SIZES[size] ?? (SIZES.includes(size) ? size : 'Medium');
+export const sizeName = (size) => LEGACY_SIZES[size] ?? (SIZES.includes(size) ? size : 'Medium');
 
 let fieldCount = 0;
 
