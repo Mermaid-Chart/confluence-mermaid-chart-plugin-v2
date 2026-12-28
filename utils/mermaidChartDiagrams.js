@@ -139,6 +139,25 @@ export async function deleteMermaidChartDiagram({ baseURL, token, documentID, fe
   }
 }
 
+/**
+ * Tells Mermaid Chart a diagram was inserted into Confluence, so its dashboard card shows the
+ * Confluence badge. Never throws. Mermaid Chart answers 404 when the user can't edit the diagram,
+ * as only editors mark it, so that answer isn't logged.
+ */
+export async function markInsertedInConfluence({ baseURL, token, documentID, fetchImpl = fetch }) {
+  try {
+    const response = await fetchImpl(
+      `${baseURL}/rest-api/documents/${encodeURIComponent(documentID)}/confluence`,
+      { method: 'PUT', headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!response.ok && response.status !== 404) {
+      console.error({ status: response.status }, 'marking the diagram as inserted into Confluence failed');
+    }
+  } catch (e) {
+    console.error({ err: e.message }, 'marking the diagram as inserted into Confluence failed');
+  }
+}
+
 /** The Mermaid Chart editor page for a diagram. */
 export function mermaidChartEditUrl(baseURL, { projectID, documentID, major, minor }) {
   return `${baseURL}/app/projects/${encodeURIComponent(projectID)}/diagrams/${encodeURIComponent(
