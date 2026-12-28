@@ -17,6 +17,7 @@ import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../uti
 import {
   createMermaidChartDiagram,
   deleteMermaidChartDiagram,
+  markInsertedInConfluence,
   mermaidChartEditUrl,
   setMermaidChartDiagramCode,
 } from '../utils/mermaidChartDiagrams.js';
@@ -114,7 +115,12 @@ export default function forgeRoutes(app, mermaidAPI) {
       }
       const documentID = String(req.query.documentID ?? '');
       const since = String(req.query.since ?? '');
-      return res.json(await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since }));
+      const latest = await fetchLatestDiagram({ baseURL: MC_BASE_URL, token, documentID, since });
+      // `insert=1`: the Recent Mermaid diagram command inserts what it syncs. Other syncs refresh a diagram already on a page.
+      if (req.query.insert === '1' && latest.status === 'synced') {
+        await markInsertedInConfluence({ baseURL: MC_BASE_URL, token, documentID });
+      }
+      return res.json(latest);
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
       return res.status(500).json({ error: 'sync failed', details: e.message });
@@ -181,7 +187,11 @@ export default function forgeRoutes(app, mermaidAPI) {
         return res.json({ status: 'signed-out' });
       }
       const documentID = String(req.query.documentID ?? '');
-      return res.json(await prepareExistingDiagram({ baseURL: MC_BASE_URL, token, documentID }));
+      const prepared = await prepareExistingDiagram({ baseURL: MC_BASE_URL, token, documentID });
+      if (prepared.status === 'ready') {
+        await markInsertedInConfluence({ baseURL: MC_BASE_URL, token, documentID });
+      }
+      return res.json(prepared);
     } catch (e) {
       console.error({ err: e.message }, 'using diagram failed');
       return res.status(500).json({ error: 'using diagram failed', details: e.message });
@@ -457,6 +467,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       if (result !== 'saved') {
         return saveInstead(result);
       }
+      await markInsertedInConfluence({ baseURL: MC_BASE_URL, token, documentID: diagram.documentID });
       // Inserted: an earlier "Open in editor" save of the same diagram is no longer needed.
       const pending = await store.get(keyFor(req, pageId));
       if (pending?.documentID === diagram.documentID) {
@@ -503,6 +514,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       const result = await prepareSavedDiagram({ entry, baseURL: MC_BASE_URL, token });
       if (result.status === 'ready') {
         await store.del(key);
+        await markInsertedInConfluence({ baseURL: MC_BASE_URL, token, documentID: result.diagram.documentID });
       }
       return res.json(result);
     } catch (e) {
