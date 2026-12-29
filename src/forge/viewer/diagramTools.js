@@ -12,6 +12,7 @@ import {
     svgBlob,
     svgToPngBlob,
 } from '../../../shared/js/diagramExport.js';
+import analytics from '../editor/analytics.js';
 
 // Set at build time (rollup.config.js, from MC_BASE_URL); the viewer never calls our server.
 /* global __MC_BASE_URL__ */
@@ -110,10 +111,11 @@ function toolButton({ icon, label, title = label, text, className }) {
 }
 
 /**
- * @param {{ documentID?: string, className: string, withLabel?: boolean, toast: { show: Function } }} options
+ * @param {{ documentID?: string, className: string, withLabel?: boolean, toast: { show: Function }, source: string }} options
+ *   `source`: where the button is ('editPage', 'publishedPage' or 'fullscreen'), for analytics
  * @returns {HTMLButtonElement|null} null when the macro has no Mermaid Chart diagram to link to
  */
-export function createShareControl({ documentID, className, withLabel = false, toast }) {
+export function createShareControl({ documentID, className, withLabel = false, toast, source }) {
     const link = diagramShareLink(documentID);
     if (!link) {
         return null;
@@ -128,6 +130,9 @@ export function createShareControl({ documentID, className, withLabel = false, t
     button.addEventListener('click', async () => {
         const copied = await copyText(link);
         toast.show(copied ? 'Link copied' : "Couldn't copy the link", { error: !copied });
+        if (copied) {
+            analytics.trackDiagramShared({ source, diagramID: documentID });
+        }
     });
     return button;
 }

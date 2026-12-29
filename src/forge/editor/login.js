@@ -9,7 +9,6 @@ let timeout;
 
 export function Login({ loginURL, loginState, onLogin }) {
   const onLoginClick = () => {
-    analytics.trackConnectToMermaidChart();
     // Custom UI iframes are sandboxed without allow-popups; window.open is blocked.
     router.open(loginURL);
 
@@ -20,6 +19,7 @@ export function Login({ loginURL, loginState, onLogin }) {
         const body = await remoteInvoke(
           `/forge/check_token?state=${encodeURIComponent(loginState)}`,
         );
+        analytics.trackConnectToMermaidChart();
         onLogin(body.token, body.user);
       } catch {
         timeout = Date.now() < deadline ? setTimeout(callback, 500) : null;
