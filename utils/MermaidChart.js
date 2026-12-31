@@ -4,6 +4,12 @@ const defaultBaseURL = 'https://mermaid.ai';
 
 const CLIENT_KEY = 'all';
 
+// Redis removes these itself: a timer may never run on a serverless host. The sign-in URL is made
+// when the editor opens, so it must outlive a user who clicks "Sign in" later; the plugin
+// collects the token within 10 minutes of that click.
+const CODE_VERIFIER_TTL_SECONDS = 60 * 60;
+const TOKEN_TTL_SECONDS = 10 * 60;
+
 class MermaidChart {
     store;
     clientID;
@@ -22,6 +28,7 @@ class MermaidChart {
                 self: `/rest-api/users/me`,
             },
         },
+        tokens: `/app/user/settings/_data`,
     };
 
     constructor({clientID, baseURL, redirectURI, store}) {
@@ -71,10 +78,6 @@ class MermaidChart {
             utm_campaign: trackingParams?.utm_campaign || 'confluence_plugin'
         };
 
-        setTimeout(async () => {
-            await this.delCodeVerifier(stateID);
-        }, 5 * 60 * 1000);
-
         const url = `${this.baseURL}${this.URLS.oauth.authorize(params)}`;
         return {
             url,
@@ -120,9 +123,6 @@ class MermaidChart {
         }
 
         await this.setToken(state, (await tokenResponse.json()).access_token);
-        setTimeout(async () => {
-            await this.delToken(state);
-        }, 30 * 60 * 1000);
     }
 
     async getUser(accessToken) {
@@ -138,16 +138,37 @@ class MermaidChart {
         return (await response.json());
     }
 
+    /** Deletes the token in Mermaid Chart, so no copy of it works any more. */
+    async revokeToken(accessToken) {
+        const response = await fetch(`${this.baseURL}${this.URLS.tokens}`, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+                // Mermaid Chart refuses form posts from another origin.
+                Origin: new URL(this.baseURL).origin,
+            },
+            body: new URLSearchParams({
+                intent: 'deleteToken',
+                tokenID: accessToken.split('.')[0],
+            }),
+            // An unaccepted token is redirected to the login page, which would look like success.
+            redirect: 'manual',
+            signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) {
+            throw new OAuthError(`Failed to revoke token (${response.status})`);
+        }
+    }
+
     async getCodeVerifier(state) {
         return await this.store.get(`state:${state}:code`, CLIENT_KEY);
     }
 
     async setCodeVerifier(state, code) {
-        return await this.store.set(`state:${state}:code`, code, CLIENT_KEY);
-    }
-
-    async delCodeVerifier(state) {
-        return await this.store.del(`state:${state}:code`, CLIENT_KEY);
+        return await this.store.set(`state:${state}:code`, code, CLIENT_KEY, {
+            ex: CODE_VERIFIER_TTL_SECONDS,
+        });
     }
 
     async getToken(state) {
@@ -155,7 +176,9 @@ class MermaidChart {
     }
 
     async setToken(state, code) {
-        return await this.store.set(`state:${state}:token`, code, CLIENT_KEY);
+        return await this.store.set(`state:${state}:token`, code, CLIENT_KEY, {
+            ex: TOKEN_TTL_SECONDS,
+        });
     }
 
     async delToken(state) {

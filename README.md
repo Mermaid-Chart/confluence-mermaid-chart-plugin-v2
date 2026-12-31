@@ -47,7 +47,7 @@ Remote routes:
 | `GET /forge/ai/saved?pageId=` | The diagram saved for this page, if any, listed first in the Insert search. |
 | `POST /forge/ai/saved/use?pageId=` | Turns the saved diagram into macro config (creates it in Mermaid Chart if needed) and clears it. |
 | `POST /forge/ai/open-in-editor` | Creates the diagram in Mermaid Chart, saves it for the page, returns the editor URL. |
-| `POST /forge/logout` | Clears the stored token. |
+| `POST /forge/logout` | Deletes the token in Mermaid Chart and clears the stored copy. |
 | `GET /callback` | OAuth redirect target for Mermaid Chart sign-in. |
 
 ## Create a diagram from selected text (AI)
@@ -124,6 +124,7 @@ Environment variables (Vercel, or `.env` locally; see `.env.example`):
 | `LOCAL_BASE_URL` | Public URL of this server. Mermaid Chart redirects to `${LOCAL_BASE_URL}/callback`, which must be registered for the Confluence client in Mermaid Chart. |
 | `MC_CLIENT_ID` | Mermaid Chart OAuth client id. |
 | `KV_REST_API_URL` / `KV_REST_API_TOKEN` (or `DB_URL` / `DB_TOKEN`) | Redis for the sign-in state. |
+| `TOKEN_ENCRYPTION_KEY` | Encrypts the Mermaid Chart token in the user property (`openssl rand -base64 32`). Unset: stored as plain text, as before. Existing tokens are encrypted when the user next opens the editor. Changing or removing it signs everyone out; deployments of the same app used on the same site need the same key. |
 
 Mermaid Chart (collab) must allow the Forge Custom UI host in its CSP `frame-ancestors` (`https://*.cdn.prod.atlassian-dev.net`), otherwise the editor iframe shows "refused to connect".
 

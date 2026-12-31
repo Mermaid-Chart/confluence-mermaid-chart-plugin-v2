@@ -7,7 +7,7 @@ import { remoteInvoke } from './remote.js';
 const html = htm.bind(h);
 let timeout;
 
-export function Login({ loginURL, loginState, onLogin }) {
+export function Login({ loginURL, loginState, onLogin, tokenLeft }) {
   const onLoginClick = () => {
     // Custom UI iframes are sandboxed without allow-popups; window.open is blocked.
     router.open(loginURL);
@@ -38,6 +38,11 @@ export function Login({ loginURL, loginState, onLogin }) {
     <div class="iframe-container">
       <div class="confluence-mermaid-chart-container">
         <div class="chart-selection-container">
+          ${tokenLeft &&
+          html`<p class="error" role="alert">
+            We couldn't confirm that your access token was deleted. To be safe, delete the
+            Confluence token in your Mermaid settings, under Secure tokens.
+          </p>`}
           <h2>Sign in to edit Mermaid diagrams in Confluence</h2>
           <p class="description">
             The Mermaid plugin now requires a Mermaid Chart account to create or
