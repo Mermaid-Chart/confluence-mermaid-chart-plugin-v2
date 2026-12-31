@@ -12,7 +12,7 @@ import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagr
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
 import { aiDiagramConfig, forgeMacroNode, insertNodeAfterText, isBeingEdited, isSvgMarkup } from '../utils/pageInsert.js';
-import { encryptStoredToken, fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
+import { fetchForgeUserToken, moveTokenToSecretStorage, saveForgeUserToken } from '../utils/forgeUserProps.js';
 import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../utils/mermaidAi.js';
 import {
   createMermaidChartDiagram,
@@ -32,16 +32,15 @@ const SETTINGS_SIZES = new Set(['Extra Small', 'Small', 'Medium', 'Large', 'Extr
 export default function forgeRoutes(app, mermaidAPI) {
   app.get('/forge/editor-init', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
       let accessToken = '';
       let user = null;
 
       try {
-        accessToken = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+        accessToken = await fetchForgeUserToken(req.forge);
         [user] = accessToken
           ? await Promise.all([
               mermaidAPI.getUser(accessToken),
-              encryptStoredToken({ apiBaseUrl, accountId, userToken }),
+              moveTokenToSecretStorage(req.forge),
             ])
           : [null];
       } catch (e) {
@@ -84,15 +83,9 @@ export default function forgeRoutes(app, mermaidAPI) {
         return res.status(404).json({ error: 'Token not ready' });
       }
       const user = await mermaidAPI.getUser(token);
-      const { accountId, apiBaseUrl, userToken } = req.forge;
 
       try {
-        await saveForgeUserToken({
-          apiBaseUrl,
-          accountId,
-          userToken,
-          token,
-        });
+        await saveForgeUserToken({ ...req.forge, token });
         // Drop the sign-in state only once the token is saved, so a failed save can be retried.
         await mermaidAPI.delToken(req.query.state);
         return res.json({ token, user });
@@ -113,8 +106,7 @@ export default function forgeRoutes(app, mermaidAPI) {
   // the page or the draft itself.
   app.post('/forge/sync', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -171,8 +163,7 @@ export default function forgeRoutes(app, mermaidAPI) {
   // "Insert Mermaid diagram" search (design 19b): the user's Mermaid Chart diagrams.
   app.get('/forge/diagrams', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -186,8 +177,7 @@ export default function forgeRoutes(app, mermaidAPI) {
   // Insert from the search: the picked diagram as it is now, as macro config.
   app.post('/forge/diagrams/use', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -251,10 +241,7 @@ export default function forgeRoutes(app, mermaidAPI) {
   /** True when `documentID` is a draft the dialog made for this user and nobody kept yet. */
   const isDraft = async (req, documentID) =>
     isDocumentID(documentID) && Boolean(await store.get(draftKeyFor(req, documentID)));
-  const userMcToken = (req) => {
-    const { accountId, apiBaseUrl, userToken } = req.forge;
-    return fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
-  };
+  const userMcToken = (req) => fetchForgeUserToken(req.forge);
 
   // The events of src/forge/editor/analytics.js: sent to Mermaid Chart's plugin pulse as the user's
   // Mermaid Chart account, or as the browser's `anonymousID` when they aren't signed in there.
@@ -535,14 +522,13 @@ export default function forgeRoutes(app, mermaidAPI) {
   // Picked from /mermaid: returns the diagram as macro config and clears the saved entry.
   app.post('/forge/ai/saved/use', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
       const pageId = String(req.query.pageId ?? '');
       const key = keyFor(req, pageId);
       const entry = isPageId(pageId) ? await store.get(key) : null;
       if (!entry) {
         return res.json({ status: 'none' });
       }
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -635,13 +621,7 @@ export default function forgeRoutes(app, mermaidAPI) {
 
   app.post('/forge/logout', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      await saveForgeUserToken({
-        apiBaseUrl,
-        accountId,
-        userToken,
-        token: '',
-      });
+      await saveForgeUserToken({ ...req.forge, token: '' });
       return res.json({ ok: true });
     } catch (e) {
       console.error({ err: e.message }, 'logout failed');

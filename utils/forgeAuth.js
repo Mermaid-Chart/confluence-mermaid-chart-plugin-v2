@@ -26,6 +26,10 @@ export async function requireForgeInvocation(req, res, next) {
     const apiBaseUrl = payload.app?.apiBaseUrl;
     const userToken = req.headers['x-forge-oauth-user'];
 
+    // Only sent once the site has the app version with the storage permission.
+    const systemToken = req.headers['x-forge-oauth-system'];
+    const storageApiBaseUrl = payload.app?.storageApiBaseUrl || 'https://api.atlassian.com/forge/storage';
+
     if (!accountId || !apiBaseUrl) {
       return res.status(401).json({ error: 'FIT missing principal or apiBaseUrl' });
     }
@@ -37,6 +41,8 @@ export async function requireForgeInvocation(req, res, next) {
       accountId,
       apiBaseUrl,
       userToken,
+      systemToken,
+      storageApiBaseUrl,
       payload,
     };
     return next();

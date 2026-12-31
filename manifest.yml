@@ -14,6 +14,8 @@ remotes:
     auth:
       appUserToken:
         enabled: true
+      appSystemToken:
+        enabled: true
 modules:
   macro:
     - key: mermaid
@@ -95,6 +97,9 @@ resources:
 permissions:
   scopes:
     - read:app-user-token
+    # The user's Mermaid Chart token is kept in Forge's encrypted secret storage.
+    - storage:app
+    - read:app-system-token
     - read:user.property:confluence
     - write:user.property:confluence
     # Sync saves the latest diagram into the page as the signed-in user.
