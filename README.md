@@ -26,7 +26,7 @@ Confluence page
 
 - The UI calls the macro's resolver function (`src/index.js`), which forwards to the `connect` remote with `invokeRemote` from `@forge/api`. A call from the browser would carry the macro config (with the diagram image) in its token header, which Vercel refuses as too large (494). Forge signs every call with a Forge Invocation Token (FIT) and, because `remotes[connect].auth.appUserToken` is enabled, adds the user's token in `x-forge-oauth-user`.
 - `utils/forgeAuth.js` verifies the FIT against Atlassian's JWKS (audience = the app id) on every `/forge/*` route.
-- The Mermaid Chart token is stored per user in a Confluence user property (`utils/forgeUserProps.js`), using the app user token. Redis only holds the short-lived sign-in state; it does not store diagrams.
+- The Mermaid Chart token is stored per user in Forge's encrypted secret storage (`utils/forgeUserProps.js`), using the app system token that `remotes[connect].auth.appSystemToken` adds in `x-forge-oauth-system`. A site whose admin has not approved the version with `storage:app` sends no system token and keeps the token in a Confluence user property; it moves over when the user next opens the editor after the approval. Redis only holds the short-lived sign-in state; it does not store diagrams.
 - Diagrams are saved in the macro config (`diagramCode` holds the image, `mcSourceCode` the Mermaid source). Older Connect saves are still read from `diagramImage` or the legacy body (`__bodyContent`).
 
 Remote routes:
@@ -34,7 +34,7 @@ Remote routes:
 | Route | Purpose |
 |---|---|
 | `GET /forge/editor-init` | Returns `MC_BASE_URL`, the stored Mermaid Chart user and token, or a new sign-in URL + state. |
-| `GET /forge/check_token?state=` | Returns the token once sign-in has finished and saves it to the user property; 404 until then. |
+| `GET /forge/check_token?state=` | Returns the token once sign-in has finished and saves it for the user; 404 until then. |
 | `POST /forge/sync?documentID=&since=` | Returns what the plugin draws the diagram with: `code`, `positions`, the user's editor `theme` and `mcUpdatedAt` (Mermaid Chart's last save), or `unchanged` when `since` still matches. Saves nothing: the viewer saves the drawn SVG with `requestConfluence` (published page) or `updateMacro` (page editor). |
 | `POST /forge/settings` | Saves size, caption and auto-sync into the macro on a published page. |
 | `GET /forge/diagrams` | The user's Mermaid Chart diagrams across projects, newest first, for the Insert search. |

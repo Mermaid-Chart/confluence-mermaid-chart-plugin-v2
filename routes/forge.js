@@ -12,7 +12,7 @@ import { listMermaidChartDiagrams, prepareExistingDiagram } from '../utils/diagr
 import { fetchLatestDiagram } from '../utils/diagramSync.js';
 import { requireForgeInvocation } from '../utils/forgeAuth.js';
 import { aiDiagramConfig, forgeMacroNode, insertNodeAfterText, isBeingEdited, isSvgMarkup } from '../utils/pageInsert.js';
-import { fetchForgeUserToken, saveForgeUserToken } from '../utils/forgeUserProps.js';
+import { fetchForgeUserToken, moveTokenToSecretStorage, saveForgeUserToken } from '../utils/forgeUserProps.js';
 import { generateWithMermaidAi, isDocumentID, repairWithMermaidAi } from '../utils/mermaidAi.js';
 import {
   createMermaidChartDiagram,
@@ -32,13 +32,17 @@ const SETTINGS_SIZES = new Set(['Extra Small', 'Small', 'Medium', 'Large', 'Extr
 export default function forgeRoutes(app, mermaidAPI) {
   app.get('/forge/editor-init', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
       let accessToken = '';
       let user = null;
 
       try {
-        accessToken = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
-        user = accessToken ? await mermaidAPI.getUser(accessToken) : null;
+        accessToken = await fetchForgeUserToken(req.forge);
+        [user] = accessToken
+          ? await Promise.all([
+              mermaidAPI.getUser(accessToken),
+              moveTokenToSecretStorage(req.forge),
+            ])
+          : [null];
       } catch (e) {
         console.error({ err: e.message }, 'editor-init: existing token check failed');
         accessToken = '';
@@ -64,7 +68,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       });
     } catch (e) {
       console.error({ err: e.message }, 'editor-init failed');
-      return res.status(500).json({ error: 'editor-init failed', details: e.message });
+      return res.status(500).json({ error: 'editor-init failed' });
     }
   });
 
@@ -79,25 +83,19 @@ export default function forgeRoutes(app, mermaidAPI) {
         return res.status(404).json({ error: 'Token not ready' });
       }
       const user = await mermaidAPI.getUser(token);
-      const { accountId, apiBaseUrl, userToken } = req.forge;
 
       try {
-        await saveForgeUserToken({
-          apiBaseUrl,
-          accountId,
-          userToken,
-          token,
-        });
+        await saveForgeUserToken({ ...req.forge, token });
         // Drop the sign-in state only once the token is saved, so a failed save can be retried.
         await mermaidAPI.delToken(req.query.state);
         return res.json({ token, user });
       } catch (e) {
         console.error({ err: e.message }, 'check_token: save failed');
-        return res.status(503).json({ error: 'Failed to save token', details: e.message });
+        return res.status(503).json({ error: 'Failed to save token' });
       }
     } catch (e) {
       console.error({ err: e.message }, 'check_token failed');
-      return res.status(500).json({ error: 'check_token failed', details: e.message });
+      return res.status(500).json({ error: 'check_token failed' });
     }
   });
 
@@ -108,8 +106,7 @@ export default function forgeRoutes(app, mermaidAPI) {
   // the page or the draft itself.
   app.post('/forge/sync', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -123,7 +120,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json(latest);
     } catch (e) {
       console.error({ err: e.message }, 'sync failed');
-      return res.status(500).json({ error: 'sync failed', details: e.message });
+      return res.status(500).json({ error: 'sync failed' });
     }
   });
 
@@ -159,30 +156,28 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json({ status: saved });
     } catch (e) {
       console.error({ err: e.message }, 'saving diagram settings failed');
-      return res.status(500).json({ error: 'saving settings failed', details: e.message });
+      return res.status(500).json({ error: 'saving settings failed' });
     }
   });
 
   // "Insert Mermaid diagram" search (design 19b): the user's Mermaid Chart diagrams.
   app.get('/forge/diagrams', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
       return res.json(await listMermaidChartDiagrams({ baseURL: MC_BASE_URL, token }));
     } catch (e) {
       console.error({ err: e.message }, 'listing diagrams failed');
-      return res.status(500).json({ error: 'listing diagrams failed', details: e.message });
+      return res.status(500).json({ error: 'listing diagrams failed' });
     }
   });
 
   // Insert from the search: the picked diagram as it is now, as macro config.
   app.post('/forge/diagrams/use', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -194,7 +189,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json(prepared);
     } catch (e) {
       console.error({ err: e.message }, 'using diagram failed');
-      return res.status(500).json({ error: 'using diagram failed', details: e.message });
+      return res.status(500).json({ error: 'using diagram failed' });
     }
   });
 
@@ -226,7 +221,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json({ status: 'saved' });
     } catch (e) {
       console.error({ err: e.message }, 'saving global auto-sync failed');
-      return res.status(500).json({ error: 'saving auto-sync failed', details: e.message });
+      return res.status(500).json({ error: 'saving auto-sync failed' });
     }
   });
 
@@ -240,16 +235,13 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json((await store.get(autoSyncKey(req, owner))) ?? {});
     } catch (e) {
       console.error({ err: e.message }, 'reading global auto-sync failed');
-      return res.status(500).json({ error: 'reading auto-sync failed', details: e.message });
+      return res.status(500).json({ error: 'reading auto-sync failed' });
     }
   });
   /** True when `documentID` is a draft the dialog made for this user and nobody kept yet. */
   const isDraft = async (req, documentID) =>
     isDocumentID(documentID) && Boolean(await store.get(draftKeyFor(req, documentID)));
-  const userMcToken = (req) => {
-    const { accountId, apiBaseUrl, userToken } = req.forge;
-    return fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
-  };
+  const userMcToken = (req) => fetchForgeUserToken(req.forge);
 
   // The events of src/forge/editor/analytics.js: sent to Mermaid Chart's plugin pulse as the user's
   // Mermaid Chart account, or as the browser's `anonymousID` when they aren't signed in there.
@@ -337,7 +329,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json(reply);
     } catch (e) {
       console.error({ err: e.message }, 'ai generate failed');
-      return res.status(500).json({ error: 'ai generate failed', details: e.message });
+      return res.status(500).json({ error: 'ai generate failed' });
     }
   });
 
@@ -363,7 +355,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       );
     } catch (e) {
       console.error({ err: e.message }, 'ai repair failed');
-      return res.status(500).json({ error: 'ai repair failed', details: e.message });
+      return res.status(500).json({ error: 'ai repair failed' });
     }
   });
 
@@ -382,7 +374,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json({ status: 'discarded' });
     } catch (e) {
       console.error({ err: e.message }, 'ai discard failed');
-      return res.status(500).json({ error: 'ai discard failed', details: e.message });
+      return res.status(500).json({ error: 'ai discard failed' });
     }
   });
 
@@ -409,7 +401,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json({ status: 'saved' });
     } catch (e) {
       console.error({ err: e.message }, 'ai save failed');
-      return res.status(500).json({ error: 'ai save failed', details: e.message });
+      return res.status(500).json({ error: 'ai save failed' });
     }
   });
 
@@ -506,7 +498,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json({ status: 'inserted', documentID: diagram.documentID });
     } catch (e) {
       console.error({ err: e.message }, 'ai insert failed');
-      return res.status(500).json({ error: 'ai insert failed', details: e.message });
+      return res.status(500).json({ error: 'ai insert failed' });
     }
   });
 
@@ -530,14 +522,13 @@ export default function forgeRoutes(app, mermaidAPI) {
   // Picked from /mermaid: returns the diagram as macro config and clears the saved entry.
   app.post('/forge/ai/saved/use', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
       const pageId = String(req.query.pageId ?? '');
       const key = keyFor(req, pageId);
       const entry = isPageId(pageId) ? await store.get(key) : null;
       if (!entry) {
         return res.json({ status: 'none' });
       }
-      const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
+      const token = await fetchForgeUserToken(req.forge);
       if (!token) {
         return res.json({ status: 'signed-out' });
       }
@@ -549,7 +540,7 @@ export default function forgeRoutes(app, mermaidAPI) {
       return res.json(result);
     } catch (e) {
       console.error({ err: e.message }, 'ai saved use failed');
-      return res.status(500).json({ error: 'ai saved use failed', details: e.message });
+      return res.status(500).json({ error: 'ai saved use failed' });
     }
   });
 
@@ -624,23 +615,17 @@ export default function forgeRoutes(app, mermaidAPI) {
       });
     } catch (e) {
       console.error({ err: e.message }, 'ai open in editor failed');
-      return res.status(500).json({ error: 'ai open in editor failed', details: e.message });
+      return res.status(500).json({ error: 'ai open in editor failed' });
     }
   });
 
   app.post('/forge/logout', requireForgeInvocation, async (req, res) => {
     try {
-      const { accountId, apiBaseUrl, userToken } = req.forge;
-      await saveForgeUserToken({
-        apiBaseUrl,
-        accountId,
-        userToken,
-        token: '',
-      });
+      await saveForgeUserToken({ ...req.forge, token: '' });
       return res.json({ ok: true });
     } catch (e) {
       console.error({ err: e.message }, 'logout failed');
-      return res.status(500).json({ error: 'logout failed', details: e.message });
+      return res.status(500).json({ error: 'logout failed' });
     }
   });
 }
