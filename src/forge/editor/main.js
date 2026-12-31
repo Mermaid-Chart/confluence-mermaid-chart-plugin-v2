@@ -17,7 +17,6 @@ function App() {
   const [user, setUser] = useState(null);
   const [loginURL, setLoginURL] = useState('');
   const [loginState, setLoginState] = useState('');
-  const [tokenLeft, setTokenLeft] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,10 +60,8 @@ function App() {
 
   const onLogout = async () => {
     try {
-      const { revoked } = await remoteInvoke('/forge/logout', { method: 'POST' });
-      setTokenLeft(!revoked);
+      await remoteInvoke('/forge/logout', { method: 'POST' });
     } catch (e) {
-      setTokenLeft(true);
       console.error({ err: e.message }, 'logout failed');
     }
     setAccessToken('');
@@ -107,7 +104,6 @@ function App() {
         loginURL=${loginURL}
         loginState=${loginState}
         onLogin=${onLogin}
-        tokenLeft=${tokenLeft}
       />
     `;
   }

@@ -47,7 +47,7 @@ Remote routes:
 | `GET /forge/ai/saved?pageId=` | The diagram saved for this page, if any, listed first in the Insert search. |
 | `POST /forge/ai/saved/use?pageId=` | Turns the saved diagram into macro config (creates it in Mermaid Chart if needed) and clears it. |
 | `POST /forge/ai/open-in-editor` | Creates the diagram in Mermaid Chart, saves it for the page, returns the editor URL. |
-| `POST /forge/logout` | Deletes the token in Mermaid Chart and clears the stored copy. |
+| `POST /forge/logout` | Clears the stored token. |
 | `GET /callback` | OAuth redirect target for Mermaid Chart sign-in. |
 
 ## Create a diagram from selected text (AI)

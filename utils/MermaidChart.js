@@ -28,7 +28,6 @@ class MermaidChart {
                 self: `/rest-api/users/me`,
             },
         },
-        tokens: `/app/user/settings/_data`,
     };
 
     constructor({clientID, baseURL, redirectURI, store}) {
@@ -136,29 +135,6 @@ class MermaidChart {
             throw new OAuthError('Invalid token to get user info');
         }
         return (await response.json());
-    }
-
-    /** Deletes the token in Mermaid Chart, so no copy of it works any more. */
-    async revokeToken(accessToken) {
-        const response = await fetch(`${this.baseURL}${this.URLS.tokens}`, {
-            method: 'POST',
-            headers: {
-                Accept: 'application/json',
-                Authorization: `Bearer ${accessToken}`,
-                // Mermaid Chart refuses form posts from another origin.
-                Origin: new URL(this.baseURL).origin,
-            },
-            body: new URLSearchParams({
-                intent: 'deleteToken',
-                tokenID: accessToken.split('.')[0],
-            }),
-            // An unaccepted token is redirected to the login page, which would look like success.
-            redirect: 'manual',
-            signal: AbortSignal.timeout(5000),
-        });
-        if (!response.ok) {
-            throw new OAuthError(`Failed to revoke token (${response.status})`);
-        }
     }
 
     async getCodeVerifier(state) {

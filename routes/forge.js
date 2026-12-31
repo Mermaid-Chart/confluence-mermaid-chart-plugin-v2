@@ -636,25 +636,13 @@ export default function forgeRoutes(app, mermaidAPI) {
   app.post('/forge/logout', requireForgeInvocation, async (req, res) => {
     try {
       const { accountId, apiBaseUrl, userToken } = req.forge;
-      // Signing out here must work even when Mermaid Chart can't be reached; the editor then
-      // tells the user to delete the token there.
-      let revoked = true;
-      try {
-        const token = await fetchForgeUserToken({ apiBaseUrl, accountId, userToken });
-        if (token) {
-          await mermaidAPI.revokeToken(token);
-        }
-      } catch (e) {
-        revoked = false;
-        console.error({ err: e.message }, 'logout: deleting the token in Mermaid Chart failed');
-      }
       await saveForgeUserToken({
         apiBaseUrl,
         accountId,
         userToken,
         token: '',
       });
-      return res.json({ ok: true, revoked });
+      return res.json({ ok: true });
     } catch (e) {
       console.error({ err: e.message }, 'logout failed');
       return res.status(500).json({ error: 'logout failed' });
